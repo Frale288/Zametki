@@ -104,7 +104,7 @@ internal partial class ClipWindow
     bool HandleCopyKey(KeyEventArgs e,string chord,string? command)
     {
         if(service.Locked||P.Private||layer is not ("" or "preview" or "edit" or "queue"))return false;
-        bool standard=chord is "Ctrl+C" or "Ctrl+Insert";
+        bool standard=command is "cbCopyAlt" or "cbCopyInsert";
         if(!standard&&command!="cbCopy")return false;
         if(Keyboard.FocusedElement is TextBox box){
             if(standard&&(box.SelectionLength>0||!box.IsReadOnly&&box!=Search))return false;

@@ -1,12 +1,23 @@
 using System.Windows.Documents;
 namespace Zametki;
 
+// Track arranges the thumb from its viewport ratio, ignoring Thumb.MinHeight.
+// Adjust only the track's ratio, leaving the real scroll range and page size intact.
+internal sealed class HistoryViewport:System.Windows.Data.IMultiValueConverter
+{
+    public object Convert(object[] values,Type targetType,object parameter,CultureInfo culture)
+    {
+        if(values is not [double height,double range,double viewport]||height<=0)return 0d;
+        double min=Math.Min(52,height/2);
+        return Math.Max(viewport,range*min/(height-min));
+    }
+    public object[] ConvertBack(object value,Type[] types,object parameter,CultureInfo culture)=>throw new NotSupportedException();
+}
+
 internal sealed class ClipRow:StackPanel
 {
-    TextBlock number=new();
     ClipWindow? Owner=>Window.GetWindow(this) as ClipWindow;
     public ClipRow(){Loaded+=(_,_)=>Draw();DataContextChanged+=(_,_)=>{if(IsLoaded)Draw();};}
-    internal void Number(int n){number.Text=n==0?"":n.ToString();}
     void Draw()
     {
         Children.Clear();
@@ -24,13 +35,17 @@ internal sealed class ClipRow:StackPanel
         var row=new DockPanel{Margin=new(6,p.Gap,6,p.Gap)};
         Children.Add(row);
         void Add(FrameworkElement el,Dock side=Dock.Left){DockPanel.SetDock(el,side);row.Children.Add(el);}
-        number=ClipWindow.Text("",12,"Mute");number.Width=19;number.HorizontalAlignment=HorizontalAlignment.Center;number.TextAlignment=TextAlignment.Center;
+        var number=ClipWindow.Text(c.Position.ToString(),12,"Mute");
+        number.MinWidth=28;number.TextWrapping=TextWrapping.NoWrap;number.TextAlignment=TextAlignment.Right;
+        number.Typography.NumeralAlignment=FontNumeralAlignment.Tabular;
+        var key=c.Position is >=1 and <=9?w.KeyName("cb"+c.Position):"";
+        number.ToolTip="Позиция в списке · "+c.Position+(key==""?"":"\nВставить · "+key);
         Add(number);
         var tile=new Border{Width=p.Thumb,Height=p.Thumb,CornerRadius=new(7),Margin=new(6,0,11,0),VerticalAlignment=VerticalAlignment.Center};
         tile.SetResourceReference(BackgroundProperty,"Chip");
         if(c.Asset!=""){
             var img=new Image{Stretch=Stretch.UniformToFill,Clip=new RectangleGeometry(new Rect(0,0,p.Thumb,p.Thumb),7,7)};
-            tile.Child=img;w.Thumb(img,c);
+            tile.Child=img;w.LoadThumbnail(img,c);
         }else if(Fragment.ColorValue(c.Text,out var color))tile.Background=new SolidColorBrush(color);
         else{var glyph=ClipWindow.Text(ClipWindow.Glyph(c.Kind),16,"Accent",true);glyph.HorizontalAlignment=HorizontalAlignment.Center;tile.Child=glyph;}
         tile.MouseLeftButtonUp+=(_,e)=>{e.Handled=true;w.OpenPreview(c);};tile.ToolTip="Предпросмотр";tile.Cursor=Cursors.Hand;Add(tile);

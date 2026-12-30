@@ -19,6 +19,7 @@ internal partial class ClipWindow
             case "sort":SortMenu(b);break;
             case "filters":Filters();break;
             case "clear":Search.Clear();Search.Focus();break;
+            case "cbTop":ToStart();break;
             case "reset":P.Views[section]=new(){Sort=View.Sort,Reverse=View.Reverse};Reload();break;
             case "queue":Batch(false,true);break;
             case "menu":Actions(b);break;
@@ -45,7 +46,7 @@ internal partial class ClipWindow
     void Actions(FrameworkElement el)
     {
         var choices=new List<(string,Action)>();
-        void Add(string name,string id)=>choices.Add((name+(id.StartsWith("cb")?"     "+KeyName(id):""),()=>Execute(id)));
+        void Add(string name,string id)=>choices.Add((name+(id.StartsWith("cb")&&KeyName(id)!=""?"     "+KeyName(id):""),()=>Execute(id)));
         if(Current is {} c){
             bool many=all||List.SelectedItems.Count>1;
             if(!many){
@@ -54,7 +55,7 @@ internal partial class ClipWindow
                 if(c.Asset!=""){Add("Сохранить PNG…","image");Add("Распознать текст","ocr");if(c.Ocr!="")Add("Скопировать распознанное","copyOcr");}
             }else{Add("Копировать выбранное","cbCopy");Add("Объединить или вставить по одному…","batch");}
             Add(c.Pin?"Открепить":"Закрепить","cbPin");Add(c.Star?"Из избранного":"В избранное","star");
-            Add("Коллекции и теги…","albums");Add("Срок хранения…","term");
+            Add("Коллекции и теги…","albums");Add(many?"Срок для выбранных…":"Срок для этой записи…","term");
             Add(many?"Объединить в заметку…":"Создать заметку","note");Add("Добавить в существующую заметку…","append");Add("Отправить в быстрый карман","pocket");
             Add(c.Trash?"Восстановить":"В корзину","cbDelete");if(c.Trash)Add("Удалить навсегда…","purge");
         }
@@ -69,11 +70,19 @@ internal partial class ClipWindow
         return await service.Run(d=>{var ids=new List<long>();d.Search(q,where,v,0,-1,default,ids);return ids.ToArray();});
     }
     async Task<Fragment[]> Retrieve(long[] ids)=>await service.Run(d=>ids.Select(id=>d.Get(id)??throw new InvalidDataException()).ToArray());
-    bool Confirm(string msg)=>MessageBox.Show(this,msg,"Буфер обмена",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
+    bool Confirm(string msg,bool final=false)
+    {
+#if QA
+        if(TestConfirm!=null)return TestConfirm(msg,final);
+#endif
+        return MessageBox.Show(this,msg,final?"Подтвердите удаление":"Буфер обмена",MessageBoxButton.YesNo,
+            final?MessageBoxImage.Warning:MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
+    }
     async void Execute(string id)
     {
-        if(busy||copyBusy||P.Private||service.Locked)return;
+        if(busy||copyBusy||reviewing||P.Private||service.Locked)return;
         if(id=="cbMenu"){Actions(MoreButton);return;}
+        if(id=="cbTop"){ToStart();return;}
         if(id=="cbFind"){Search.Focus();Search.SelectAll();return;}
         if(id=="cbSettings"){Settings();return;}
         if(id=="cbAll"){List.SelectAll();all=true;UpdateKeys();return;}
@@ -81,8 +90,8 @@ internal partial class ClipWindow
         if(id=="private"){P.Private=true;service.Save();queue=[];Gate();return;}
         if(id=="cbNext"){NextInQueue();return;}
         if(id.Length==3&&int.TryParse(id[2..],out int number)){
-            NumberRows();if(number>numbered.Count)return;
-            List.SelectedItem=numbered[number-1];id="cbPaste";
+            if(loading||number<1||number>items.Count)return;
+            List.SelectedItem=items[number-1];id="cbPaste";
         }
         if(loading||Current is not {} c){
             if(id=="cbCopy")Message("Выберите запись для копирования.");return;
@@ -102,9 +111,15 @@ internal partial class ClipWindow
             if(id is "cbDelete" or "cbPin" or "star" or "purge"){
                 if(id=="cbDelete"&&ids.Length>1&&!Confirm((c.Trash?"Восстановить":"Отправить в корзину")+" выбранные записи ("+ids.Length+")?"))return;
                 if(id=="purge"){
-                    if(!Confirm($"Безвозвратно удалить {ids.Length} записей из истории приложения? Копии и системный буфер сохранятся."))return;
+                    if(!ConfirmRemoval("Удалить выбранные записи из корзины? Копии и системный буфер сохранятся.",ids.Length))return;
                     await service.Work(d=>d.Clear(ids));Purge();
-                }else await service.Work(d=>d.Change(ids,P.Policy,x=>{if(id=="cbPin")x.Pin=!c.Pin;else if(id=="star")x.Star=!c.Star;else x.Trash=!c.Trash;}));
+                }else{
+                    void Change(Fragment x){if(id=="cbPin")x.Pin=!c.Pin;else if(id=="star")x.Star=!c.Star;else x.Trash=!c.Trash;}
+                    if(id=="cbPin"&&c.Pin||id=="star"&&c.Star){
+                        if(!await ReviewCleanup(List,"Снять защиту и применить сроки хранения?",
+                            (d,preview,ok)=>d.Change(ids,P.Policy,Change,forecast:preview,approved:ok),true))return;
+                    }else await service.Work(d=>d.Change(ids,P.Policy,Change));
+                }
                 all=false;Reload(true);service.Wake();return;
             }
             if(id is "cbUp" or "cbDown"){
@@ -273,10 +288,10 @@ internal partial class ClipWindow
             try{
                 if(temp){leaveCheck=null;await service.Send(new(){Text=input,Id=c.Id},ClipTransfer.PasteText,target);return;}
                 if(c.Id==0)await service.Run(d=>d.Add(new(){Kind="Шаблоны",Source="Заметки",Text=input,Title=name,Tags=t,Comment=memo},P,false));
-                else await service.Work(d=>d.Change([c.Id],P.Policy,x=>{
+                else if(!await ReviewCleanup(panel,"Сохранить правку и применить условия хранения?",(d,preview,ok)=>d.Change([c.Id],P.Policy,x=>{
                     x.Title=name;x.Tags=t;x.Comment=memo;
                     if(input!=original){x.Text=input;x.Html=x.Rtf=null;}
-                },true));
+                },true,preview,ok),true))return;
                 leaveCheck=null;Back();if(c.Id==0)Go("Шаблоны");
             }catch(Exception e){service.Fail(e);}
         },true));
@@ -293,12 +308,13 @@ internal partial class ClipWindow
             void Update(bool delete){
                 var value=Input(group);
                 var p=Form(delete?"Удалить коллекцию":"Название коллекции","collections",out var actions);
-                if(delete)p.Children.Add(Text("Фрагменты останутся в истории. После снятия защиты к ним применятся сроки хранения."));else p.Children.Add(value);
+                if(delete)p.Children.Add(Text("После удаления коллекции к её записям применятся сроки и лимиты истории."));else p.Children.Add(value);
                 actions.Children.Add(ButtonOf(delete?"Удалить":"Сохранить",async ()=>{
                     var to=delete?"":value.Text.Trim();
                     if(!delete&&(to==""||P.Albums.Contains(to)))return;
                     try{
-                        await service.Work(d=>d.Album(group,to,P.Policy));
+                        if(!await ReviewCleanup(p,"Изменить коллекцию и применить условия хранения?",
+                            (d,preview,ok)=>d.Album(group,to,P.Policy,preview,ok),true))return;
                         P.Albums.Remove(group);if(to!="")P.Albums.Add(to);
                         foreach(var rule in P.Rules.Where(r=>r.Album==group))rule.Album=to;
                         if(P.Views.Remove("@"+group,out var v)&&to!="")P.Views["@"+to]=v;
@@ -313,14 +329,16 @@ internal partial class ClipWindow
         foreach(var n in P.Albums)Add(n);
         var tags=Input("");if(adding)Field(panel,"Добавить теги",tags);
         bar.Children.Add(ButtonOf(adding?"Применить":"Создать",async ()=>{
-            var n=name.Text.Trim();if(n!=""&&!P.Albums.Contains(n))P.Albums.Add(n);
+            var n=name.Text.Trim();
             try{
                 if(adding){
                     var ids=await Selection();var add=checks.Where(k=>k.Value.IsChecked==true).Select(k=>k.Key).ToList();
                     if(n!="")add.Add(n);
                     var t=tags.Text;
-                    await service.Work(d=>d.Change(ids,P.Policy,x=>{x.Tags=Fragment.Join(x.Tags,t);x.Groups=ids.Length>1?x.Groups.Union(add).ToList():add.Distinct().ToList();}));
+                    if(!await ReviewCleanup(panel,"Изменить коллекции и применить условия хранения?",
+                        (d,preview,ok)=>d.Change(ids,P.Policy,x=>{x.Tags=Fragment.Join(x.Tags,t);x.Groups=ids.Length>1?x.Groups.Union(add).ToList():add.Distinct().ToList();},forecast:preview,approved:ok),true))return;
                 }
+                if(n!=""&&!P.Albums.Contains(n))P.Albums.Add(n);
                 service.Save();Back();service.Wake();
             }catch(Exception e){service.Fail(e);}
         },true));
@@ -363,7 +381,7 @@ internal partial class ClipWindow
                     }));
                     moves.Children.Add(ButtonOf("Вставить вместе",async ()=>{await service.Send(new(){Text=string.Join(Separator(),parts.Select(c=>c.Plain))},ClipTransfer.PasteText,target);}));
                 }
-                panel.Children.Add(Text("Для следующего фрагмента вызовите буфер и нажмите "+KeyName("cbNext")+".",13,"Mute"));
+                panel.Children.Add(Text("Для следующего фрагмента вызовите буфер и "+(KeyName("cbNext")==""?"откройте «Очередь»": "нажмите "+KeyName("cbNext"))+".",13,"Mute"));
                 bar.Children.Add(ButtonOf(queued?"Вставить следующий":"По одному",()=>{queue=parts.Select(c=>c.Id).ToArray();Back();NextInQueue();},true));
             }else bar.Children.Add(ButtonOf(note?"Объединить в заметку":action=="pocket"?"В карман":"Выбрать заметку",()=>Transfer(parts,action,Separator()),true));
         }catch(Exception e){queue=[];service.Fail(e);}

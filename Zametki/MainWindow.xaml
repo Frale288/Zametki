@@ -41,7 +41,7 @@
      </Button>
      <Button x:Name="UndoMergeButton" DockPanel.Dock="Right" Visibility="Collapsed" Click="Click" Tag="undoMerge" Content="Отменить" Foreground="{DynamicResource Accent}"/>
      <Button x:Name="GoNote" DockPanel.Dock="Right" Visibility="Collapsed" Click="Click" Tag="goNote" Content="К заметке"/>
-     <TextBlock Foreground="{DynamicResource ChromeInk}" x:Name="Status" VerticalAlignment="Center" Style="{StaticResource Meta}" TextTrimming="CharacterEllipsis" Text="Esc   Сохранить и скрыть"/>
+     <TextBlock Foreground="{DynamicResource ChromeInk}" x:Name="Status" VerticalAlignment="Center" Style="{StaticResource Meta}" TextTrimming="CharacterEllipsis"/>
     </DockPanel>
    </Border>
    <Border x:Name="ErrorPanel" DockPanel.Dock="Bottom" Visibility="Collapsed" Background="{DynamicResource Paper}" Padding="12">
@@ -134,7 +134,7 @@
        <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#13000000"/><GradientStop Color="Transparent" Offset="1"/></LinearGradientBrush></Border.Background>
       </Border>
       <Border x:Name="PageMark" HorizontalAlignment="Left" VerticalAlignment="Top" Width="3" Height="29" Margin="0,70,0,0" Background="{DynamicResource Accent}" CornerRadius="0,2,2,0"/>
-      <Button x:Name="ExitFocus" Visibility="Collapsed" ToolTip="Выйти из режима концентрации · Esc" Content="&#xE73F;" Style="{StaticResource Icon}" Panel.ZIndex="1" Tag="focus" Click="Click" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,6,9,0"/>
+      <Button x:Name="ExitFocus" Visibility="Collapsed" ToolTip="Выйти из режима концентрации" Content="&#xE73F;" Style="{StaticResource Icon}" Panel.ZIndex="1" Tag="focus" Click="Click" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,6,9,0"/>
       <Grid x:Name="Page" Margin="32,0,22,0">
        <DockPanel x:Name="EditPanel">
         <Grid DockPanel.Dock="Top" Height="60" x:Name="EditorHead">
@@ -157,12 +157,12 @@
      </Grid>
     </Grid>
     <DockPanel x:Name="CompactList" Background="{DynamicResource ListBy}" Visibility="Collapsed" Margin="0" LastChildFill="True">
-     <Button Content="Вернуться к тексту    Esc" Click="Click" Tag="escape" Foreground="{DynamicResource Accent}" DockPanel.Dock="Top" HorizontalAlignment="Left" Margin="10,4"/>
+     <Button x:Name="BackToText" Content="Вернуться к тексту" Click="Click" Tag="escape" Foreground="{DynamicResource Accent}" DockPanel.Dock="Top" HorizontalAlignment="Left" Margin="10,4"/>
      <ListBox x:Name="CompactRows" Margin="10,0,0,4"/>
     </DockPanel>
     <DockPanel x:Name="SearchLayer" Visibility="Collapsed" LastChildFill="True">
      <DockPanel DockPanel.Dock="Top" Background="{DynamicResource Composer}" Height="61">
-      <Button DockPanel.Dock="Right" Margin="10,0,20,0" VerticalAlignment="Center" Content="Esc" Tag="escape" Click="Click" Background="{DynamicResource Chip}" ToolTip="Закрыть поиск"/>
+      <Button x:Name="CloseQuery" DockPanel.Dock="Right" Margin="10,0,20,0" VerticalAlignment="Center" Tag="escape" Click="Click" Background="{DynamicResource Chip}" ToolTip="Закрыть поиск"/>
       <TextBlock FontFamily="{StaticResource Icons}" FontSize="20" Text="&#xE721;" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="23,0,12,0"/>
       <Grid>
        <TextBox x:Name="Query" FontSize="{StaticResource InputSize}" FontFamily="{StaticResource HeadingFace}" AutomationProperties.Name="Запрос поиска"/>

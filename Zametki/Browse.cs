@@ -15,7 +15,14 @@ public partial class MainWindow
         ["Золотая"] = Color.FromRgb(244, 194, 88),
         ["Коралловая"] = Color.FromRgb(253, 137, 126)
     };
-    public string CommandName(string id) => Defaults[id].name + "     " + Hint(id);
+    public string CommandName(string id) => WithKey(Defaults[id].name,id);
+    string WithKey(string label,string id)=>Keys(id)==""?label:label+" · "+Hint(id);
+    string KeyAction(string id,string label)=>Keys(id)==""?"":Hint(id).Replace(" + ","+")+"   "+label;
+    string quickHint="";
+    string QuickHint()=>string.Join("        ",new[]{
+        KeyAction(Keys("back")==""?"save":"back","Сохранить и скрыть"),
+        ActualWidth<558?"":KeyAction("next","Ещё мысль")
+    }.Where(s=>s!=""));
     Button Btn(string name, Action action, string? tip = null, bool icon = false)
     {
         var b = new Button { Content = name, ToolTip = tip };
@@ -95,10 +102,15 @@ public partial class MainWindow
     }
     void UpdateHints()
     {
-        Header(); SearchHint.Text = Hint("search").Replace(" + ", "+"); SearchButton.ToolTip = "Поиск и команды · " + Hint("search");
-        SaveQuick.ToolTip = "Сохранить и скрыть · " + Hint("save"); Next.ToolTip = "Сохранить и записать ещё · " + Hint("next");
-        ModeButton.ToolTip = library ? Hint("quick") : "Открыть библиотеку";
-        Status.Text = library ? "" : "Esc   Сохранить и скрыть" + (ActualWidth < 558 ? "" : "        " + Hint("next").Replace(" + ", "+") + "   Ещё мысль");
+        Header(); SearchHint.Text = Hint("search").Replace(" + ", "+"); SearchButton.ToolTip = WithKey("Поиск и команды","search");
+        SaveQuick.ToolTip = WithKey("Сохранить и скрыть","save"); Next.ToolTip = WithKey("Сохранить и записать ещё","next");
+        ModeButton.ToolTip = library ? WithKey("Записать мысль","quick") : "Открыть библиотеку";
+        ExitFocus.ToolTip=WithKey("Выйти из режима концентрации","back");
+        BackToText.Content=WithKey("Вернуться к тексту","back");
+        CloseQuery.Content=Keys("back")==""?"Закрыть":Hint("back");
+        foreach(var button in FormatBar.Children.OfType<Button>())
+            if(button.Tag is string id)button.ToolTip=WithKey(ExtraKeys[id].name,id);
+        Status.Text = library ? "" : (quickHint=QuickHint());
     }
     partial void Cleanup() { FinishDesign(); }
     void LayoutPanels()
@@ -244,7 +256,7 @@ public partial class MainWindow
         ShowBatch(list);
         EmptyFeed.Visibility = !library && data.Count == 0 ? Visible : Collapsed;
         EmptyTitle.Text = filter != "" ? "Совпадений нет" : tab == "feed" ? "Карман пока пуст" : tab == "pinned" ? "Нет закреплённых записей" : "Ещё нет заметок";
-        EmptyHint.Text = filter != "" ? "Выберите другой фильтр" : tab == "feed" ? "Напишите мысль выше или вставьте скриншот" : tab == "pinned" ? "Выберите запись и нажмите " + Hint("pin") : "Нажмите " + Hint("new") + ", чтобы создать заметку";
+        EmptyHint.Text = filter != "" ? "Выберите другой фильтр" : tab == "feed" ? "Напишите мысль выше или вставьте скриншот" : tab == "pinned" ? WithKey("Закрепите запись в меню действий","pin") : WithKey("Выберите «Новая заметка»","new");
         NoRows.Visibility = library && data.Count == 0 ? Visible : Collapsed;
         foreach (var b in new[] { Filter, LibFilter }) { b.ToolTip = filter == "" ? "Фильтр по содержимому" : filter; b.SetResourceReference(BackgroundProperty, filter == "" ? "TransparentFill" : "Active"); }
     }

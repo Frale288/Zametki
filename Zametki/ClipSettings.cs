@@ -8,10 +8,10 @@ internal partial class ClipWindow
         b.SetResourceReference(StyleProperty,"Field");return b;
     }
     static CheckBox Check(string label,bool value)=>new(){Content=Text(label),IsChecked=value,Margin=new(0,7,0,7)};
-    static void Field(Panel panel,string label,FrameworkElement input)
+    static void Field(Panel panel,string label,FrameworkElement input,double width=164)
     {
         var row=new DockPanel{Margin=new(0,4,0,4)};
-        var t=Text(label);t.Width=164;t.Margin=new(0,0,7,0);row.Children.Add(t);row.Children.Add(input);panel.Children.Add(row);
+        var t=Text(label);t.Width=width;t.Margin=new(0,0,7,0);row.Children.Add(t);row.Children.Add(input);panel.Children.Add(row);
     }
     static ComboBox Pick<T>(IEnumerable<T> choices,T current)
     {
@@ -84,8 +84,9 @@ internal partial class ClipWindow
         var mode=Pick(inherit?new[]{"Наследовать","Бессрочно","Свой срок"}:new[]{"Бессрочно","Свой срок"},current==null?"Наследовать":current.Value==0?"Бессрочно":"Свой срок");
         var val=Input((current?.Value>0?current.Value:30).ToString());val.Width=65;val.Margin=new(6,0,5,0);
         var units=Pick(Lease.Units,current?.Unit??"дней");units.Width=116;
-        var line=new WrapPanel();mode.Width=144;line.Children.Add(mode);line.Children.Add(val);line.Children.Add(units);
-        Field(p,name,line);
+        var line=new WrapPanel();mode.Width=144;line.Children.Add(mode);
+        var period=new StackPanel{Orientation=Orientation.Horizontal};period.Children.Add(val);period.Children.Add(units);line.Children.Add(period);
+        Field(p,name,line,fast?118:164);
         void Set(){val.IsEnabled=units.IsEnabled=(string)mode.SelectedItem=="Свой срок";val.Opacity=units.Opacity=val.IsEnabled?1:.42;}
         mode.SelectionChanged+=(_,_)=>Set();Set();
         if(fast){
@@ -100,24 +101,31 @@ internal partial class ClipWindow
     }
     void PersonalTerm()
     {
-        var panel=Form("Хранение фрагмента","term",out var bar);
-        Info(panel,Current?.Reason??"");
-        var field=Duration(panel,"Личный срок",Current?.Own,true,true);
-        Info(panel,"Срок отсчитывается от последнего копирования. Бессрочный фрагмент защищён от автоматической очистки.");
+        bool single=!all&&List.SelectedItems.Count==1;
+        var panel=Form(single?"Срок для одной записи":"Срок для выбранных записей","term",out var bar);
+        var scope=single?"Только эта запись":all?"Все результаты текущего поиска":$"Только выбранные записи — {List.SelectedItems.Count:N0}";
+        if(single&&Current is {} c)Info(panel,$"Последнее копирование — {Fragment.Date(c.Last):g}.\n{c.Reason}");
+        else Info(panel,scope+". У каждой записи срок отсчитывается отдельно.");
+        var field=Duration(panel,"Личный срок",single?Current?.Own:null,true,true);
+        Info(panel,"Срок отсчитывается от последнего копирования. «Наследовать» возвращает общие условия. «Бессрочно» защищает запись от автоматической очистки.");
+        var history=ButtonOf("Настроить срок для всей истории…",()=>{
+            try{Settings("Хранение",field());}catch(FormatException){Message("Укажите положительное число.");}
+        });
+        history.SetResourceReference(ForegroundProperty,"Accent");history.HorizontalAlignment=HorizontalAlignment.Left;
+        panel.Children.Add(history);
         bar.Children.Add(ButtonOf("Сохранить",async ()=>{
             try{
-                var ids=await Selection();var term=field();
-                var (result,stamp)=await service.Run(d=>(d.Change(ids,P.Policy,x=>x.Own=term,forecast:true),d.Revision));
-                if(!panel.IsVisible||!Confirm($"Изменить срок для {ids.Length} записей? Под удаление попадёт {result.Count:N0} записей, объём содержимого — {Fragment.Size(result.Bytes)}."))return;
-                if(!await service.Run(d=>{if(d.Revision!=stamp)return false;d.Change(ids,P.Policy,x=>x.Own=term);return true;})){
-                    Message("История изменилась. Рассчитайте срок ещё раз.");return;
-                }
-                if(result.Count>0)Purge();Back();service.Wake();
+                var term=field();var ids=await Selection();
+                if(ids.Length==0){Message("Записи недоступны. Повторите выбор.");return;}
+                var text=$"Изменить личный срок? {scope}.\nНовый срок — {term?.Caption??"по общим условиям"}.";
+                if(single&&Current is {} item)text+=$"\nПоследнее копирование — {Fragment.Date(item.Last):g}.";
+                if(!await ReviewCleanup(panel,text,(d,preview,ok)=>d.Change(ids,P.Policy,x=>x.Own=term,forecast:preview,approved:ok)))return;
+                Back();service.Wake();
             }catch(FormatException){Message("Укажите положительное число.");}catch(Exception ex){service.Fail(ex);}
         },true));
     }
     static readonly string[] pages={"Основные","История","Хранение","Сортировка","Дубликаты","Форматы","Горячие клавиши","Внешний вид","Автоматизация","Исключения","Приватность","Резервные копии","Статистика"};
-    internal void Settings(string page="Основные")
+    internal void Settings(string page="Основные",Lease? suggested=null)
     {
         if(service.Locked||P.Private)return;
         Notes.EndCapture();
@@ -134,13 +142,15 @@ internal partial class ClipWindow
         Layer("settings",outer);
         var buttons=new Dictionary<string,Button>();
         void Select(string name){
+            if(reviewing)return;
             Notes.EndCapture();Message("");right.Children.Clear();
             foreach(var (n,b) in buttons){b.SetResourceReference(BackgroundProperty,n==name?"Active":"TransparentFill");b.SetResourceReference(ForegroundProperty,n==name?"Accent":"Ink");}
             var head=Text(name,21);head.Margin=new(0,0,0,12);head.FontWeight=FontWeights.SemiBold;DockPanel.SetDock(head,Dock.Top);right.Children.Add(head);
             var actions=new WrapPanel{Margin=new(0,10,0,0)};DockPanel.SetDock(actions,Dock.Bottom);right.Children.Add(actions);
             var content=new StackPanel{Margin=new(0,0,12,0)};
             right.Children.Add(new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Visible,HorizontalScrollBarVisibility=ActualWidth<700?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled});
-            SettingsBody(name,content,actions);
+            if(name=="Хранение"){StorageOptions(content,actions,suggested);suggested=null;}
+            else SettingsBody(name,content,actions);
         }
         foreach(string name in pages){
             var b=ButtonOf(name,()=>Select(name));b.HorizontalContentAlignment=HorizontalAlignment.Left;b.Margin=new(0,1,0,1);buttons[name]=b;nav.Children.Add(b);
@@ -161,8 +171,9 @@ internal partial class ClipWindow
         void Choice<T>(string name,IEnumerable<T> values,T value,Action<T> apply){
             var combo=Pick(values,value);Field(p,name,combo);changed.Add(()=>apply((T)combo.SelectedItem));
         }
-        void Amount(string label,long initial,Action<long> save){
-            var val=Input(initial.ToString());Field(p,label,val);changed.Add(()=>save(Number(val,true)));
+        void Amount(string label,long initial,Action<long> save,StackPanel? group=null){
+            var val=Input(initial.ToString());Field(group??p,label,val);
+            changed.Add(()=>{if(val.IsEnabled)save(Number(val,true));});
         }
         Dictionary<string,Button>? keys=null;
         switch(page){
@@ -184,13 +195,14 @@ internal partial class ClipWindow
             row.Children.Add(ButtonOf("Очистить корзину…",()=>ClearHistory(0,true)));row.Children.Add(ButtonOf("Удалить всю историю…",()=>ClearHistory(0,false)));
             p.Children.Add(Heading("Системный буфер Windows"));
             p.Children.Add(ButtonOf("Очистить текущее содержимое…",async ()=>{if(Confirm("Очистить только текущий буфер Windows? История приложения сохранится.")&&await service.Send(null,ClipTransfer.Clear,target))Message("Текущий буфер очищен.");}));break;
-          case "Хранение":StorageOptions(p,actions);return;
           case "Сортировка":
             Info(p,"Раздел «"+section.TrimStart('@')+"». Для отдельного порядка откройте нужную коллекцию или раздел.");
             var view=temp.View(section);
             Choice("Сортировать по",Fragment.Sorts,view.Sort,v=>view.Sort=v);
             Toggle("По убыванию",view.Reverse,v=>view.Reverse=v);
-            Info(p,"Для ручного порядка перетаскивайте строки или нажимайте "+KeyName("cbUp")+" и "+KeyName("cbDown")+".");break;
+            Info(p,"Для ручного порядка перетаскивайте строки."+
+                (KeyName("cbUp")==""?"":" Выше — "+KeyName("cbUp")+".")+
+                (KeyName("cbDown")==""?"":" Ниже — "+KeyName("cbDown")+"."));break;
           case "Дубликаты":
             Choice("При повторе",new[]{"Поднимать наверх","Каждая копия","Только счётчик"},P.Duplicates,v=>temp.Duplicates=v);
             Info(p,"Сравниваются текст, пути, оформление и изображение. При объединении копирование обновляет срок, вставка его не меняет.");break;
@@ -220,15 +232,20 @@ internal partial class ClipWindow
             p.Children.Add(ButtonOf("Включить приватный режим",()=>{P.Private=true;queue=[];service.Save();Gate();}));break;
           case "Автоматизация":Rules(p);return;
           case "Резервные копии":
-            Toggle("Автоматически создавать отдельные копии",P.Backups,v=>temp.Backups=v);
-            var path=Input(service.BackupFolder);path.IsReadOnly=true;p.Children.Add(path);
-            p.Children.Add(ButtonOf("Выбрать папку…",()=>{var d=new OpenFolderDialog();if(d.ShowDialog(this)==true)path.Text=d.FolderName;}));changed.Add(()=>temp.Folder=path.Text);
-            Amount("Интервал, часов",P.Hours,v=>temp.Hours=v is >0 and <=1000000?(int)v:throw new FormatException());
-            Amount("Хранить, дней",P.KeepDays,v=>temp.KeepDays=checked((int)v));
-            Info(p,"0 дней — бессрочно. Старые копии очищаются при создании следующей. Храните .zclip и .key вместе. Для восстановления нужен исходный профиль Windows с его ключами DPAPI. Без них на другом ПК история не откроется. Копии заметок не содержат историю буфера.");
+            var auto=Check("Автоматически создавать отдельные копии",P.Backups);
+            p.Children.Add(auto);changed.Add(()=>temp.Backups=auto.IsChecked==true);
+            var schedule=new StackPanel();p.Children.Add(schedule);
+            var path=Input(service.BackupFolder);path.IsReadOnly=true;schedule.Children.Add(path);
+            schedule.Children.Add(ButtonOf("Выбрать папку…",()=>{var d=new OpenFolderDialog();if(d.ShowDialog(this)==true)path.Text=d.FolderName;}));
+            changed.Add(()=>{if(temp.Backups)temp.Folder=path.Text;});
+            Amount("Интервал, часов",P.Hours,v=>temp.Hours=v is >0 and <=1000000?(int)v:throw new FormatException(),schedule);
+            Amount("Хранить, дней",P.KeepDays,v=>temp.KeepDays=checked((int)v),schedule);
+            Info(schedule,"0 дней — бессрочно. Старые копии удаляются при создании следующей автоматической копии.");
+            MainWindow.DependsOn(auto,schedule);
+            Info(p,"Храните .zclip и .key вместе. Для восстановления нужен исходный профиль Windows с его ключами DPAPI. Копии заметок не содержат историю буфера.");
             var tools=new WrapPanel();p.Children.Add(tools);
             tools.Children.Add(ButtonOf("Создать копию",async ()=>{
-                var folder=path.Text;try{var saved=await service.Run(d=>d.Backup(folder,P,0));Message("Готово · "+saved);}catch(Exception e){service.Fail(e);}
+                var folder=path.IsEnabled?path.Text:service.BackupFolder;try{var saved=await service.Run(d=>d.Backup(folder,P,0));Message("Готово · "+saved);}catch(Exception e){service.Fail(e);}
             }));
             tools.Children.Add(ButtonOf("Восстановить…",RestoreHistory));break;
           case "Статистика":
@@ -250,10 +267,11 @@ internal partial class ClipWindow
         actions.Children.Add(ButtonOf("Отмена",Back));
     }
 
-    void StorageOptions(StackPanel p,WrapPanel actions)
+    void StorageOptions(StackPanel p,WrapPanel actions,Lease? suggested)
     {
         var policy=P.ClonePrefs().Policy;
-        var def=Duration(p,"Срок хранения",policy.Default,false,true);
+        Info(p,"Общий срок считается от последнего копирования каждой записи. Выберите «Для всей истории», чтобы проверить и старые записи, включая корзину.");
+        var def=Duration(p,"Общий срок",suggested??policy.Default,false,true);
         Func<long> Limit(string name,long value,bool bytes){
             long scale=bytes?(value%1073741824==0?1073741824:value%1048576==0?1048576:1):1;
             var mode=Pick(new[]{"Без ограничений","Не более"},value==0?"Без ограничений":"Не более");mode.Width=161;
@@ -275,18 +293,15 @@ internal partial class ClipWindow
         var choice=Pick(new[]{"Для всей истории","Только для новых записей"},"Для всей истории");choice.Width=225;
         actions.Children.Add(choice);
         var apply=ButtonOf("Рассчитать и применить",async ()=>{
+            if(reviewing)return;
             try{
                 policy.Default=def()!;policy.Count=count();policy.Bytes=size();
                 policy.Pins=pins.IsChecked==true;policy.Stars=stars.IsChecked==true;policy.Albums=albums.IsChecked==true;
                 policy.ByType.Clear();foreach(var (kind,field) in fields)if(field() is {} term)policy.ByType[kind]=term;
                 var only=choice.SelectedIndex==1;
-                var (preview,stamp)=await service.Run(d=>(d.Policy(policy,true,only,P.Policy),d.Revision));
-                if(!p.IsVisible||layer!="settings")return;
-                if(!Confirm((only?"У старых записей сохранятся текущие сроки. ":"Применить ко всей истории? ")+
-                    $"\nБудет безвозвратно удалено записей — {preview.Count:N0}.\nОбъём содержимого — {Fragment.Size(preview.Bytes)}. Файл базы может сохранить размер."+(preview.Blocked?"\nОстались защищённые записи сверх лимита.":"")))return;
-                if(!await service.Run(d=>{if(stamp!=d.Revision)return false;d.Policy(policy,false,only,P.Policy);return true;})){
-                    Message("История изменилась. Нажмите «Рассчитать и применить» ещё раз.");return;
-                }
+                var question=only?"Применить только к новым записям? Старые записи сохранят прежние условия.":"Применить ко всей истории, включая корзину?";
+                question+=$"\nОбщий срок — {policy.Default.Caption}.";
+                if(!await ReviewCleanup((FrameworkElement)actions.Parent,question,(d,preview,ok)=>d.Policy(policy,preview,only,P.Policy,ok)))return;
                 P.Policy=policy;service.Save();Purge();Back();service.Wake();
             }catch(Exception e)when(e is FormatException or OverflowException){Message("Укажите положительные целые числа в пределах допустимого объёма.");}
             catch(Exception e){service.Fail(e);}
@@ -321,15 +336,19 @@ internal partial class ClipWindow
         var bytes=Input(r.Above.ToString());Field(panel,"Больше, байт",bytes);
         panel.Children.Add(Heading("То"));
         var skip=Check("Пропустить запись",r.Skip);panel.Children.Add(skip);
-        var tag=Input(r.Tag);var album=Input(r.Album);Field(panel,"Добавить тег",tag);Field(panel,"Коллекция",album);
-        var time=Duration(panel,"Срок",r.Term);
+        var changes=new StackPanel();panel.Children.Add(changes);
+        var tag=Input(r.Tag);var album=Input(r.Album);Field(changes,"Добавить тег",tag);Field(changes,"Коллекция",album);
+        var time=Duration(changes,"Срок",r.Term);
+        MainWindow.DependsOn(skip,changes,false);
         panel.Children.Add(Heading("Проверить без сохранения в историю"));
         var example=Input("Пример");var app=Input("notepad");var sampleKind=Pick(Fragment.Types,r.Kind=="Все"?"Текст":r.Kind);var volume=Input("250");
         Field(panel,"Текст",example);Field(panel,"Приложение",app);Field(panel,"Тип данных",sampleKind);Field(panel,"Размер, байт",volume);
         bool ReadRule(){
             try{
                 r.Kind=(string)type.SelectedItem;r.Source=source.Text.Trim();r.Phrase=phrase.Text;r.Above=Number(bytes,true);
-                r.Skip=skip.IsChecked==true;r.Tag=tag.Text.Trim();r.Album=album.Text.Trim();r.Term=time();r.Name=name.Text.Trim();return true;
+                r.Skip=skip.IsChecked==true;r.Name=name.Text.Trim();
+                if(!r.Skip){r.Tag=tag.Text.Trim();r.Album=album.Text.Trim();r.Term=time();}
+                return true;
             }catch{Message("Проверьте размер и срок.");return false;}
         }
         row.Children.Add(ButtonOf("Проверить",()=>{
@@ -343,7 +362,7 @@ internal partial class ClipWindow
             if(!ReadRule())return;
             if(r.Name==""){Message("Задайте название правила.");return;}
             if(index<0)P.Rules.Add(r);else P.Rules[index]=r;
-            if(r.Album!=""&&!P.Albums.Contains(r.Album))P.Albums.Add(r.Album);
+            if(!r.Skip&&r.Album!=""&&!P.Albums.Contains(r.Album))P.Albums.Add(r.Album);
             service.Save();Message("");Back();
         },true));
     }
@@ -352,7 +371,8 @@ internal partial class ClipWindow
         try{
             var (n,stamp)=await service.Run(d=>(d.Scalar("SELECT count(*) FROM item WHERE last>=@p0"+(trash?" AND trash=1":""),since),d.Revision));
             if(!IsVisible||layer!="settings")return;
-            if(!Confirm($"Безвозвратно удалить {n:N0} записей {(trash?"из корзины":since==0?"из всей истории, включая корзину и защищённые записи":"за период, включая защищённые записи")}? Резервные копии и системный буфер сохранятся."))return;
+            if(n==0){Message("В выбранной области нет записей для удаления.");return;}
+            if(!ConfirmRemoval($"Очистить {(trash?"корзину":since==0?"всю историю, включая корзину и защищённые записи":"историю за период, включая защищённые записи")}? Резервные копии и системный буфер сохранятся.",n))return;
             if(!await service.Run(d=>{if(stamp!=d.Revision)return false;d.Clear(null,since,trash);return true;})){Message("История изменилась. Уточните количество и повторите очистку.");return;}
             queue=[];Purge();Message("Очистка завершена");
         }catch(Exception e){service.Fail(e);}

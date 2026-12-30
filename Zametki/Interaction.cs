@@ -48,15 +48,14 @@ public partial class MainWindow
         if (WindowLabel == null) return;
         WindowLabel.Text = searching ? "Поиск" : library ? "Заметки" : "Быстрый карман";
         SearchButton.Visibility = searching ? Collapsed : Visible;
-        SearchHint.Visibility = ActualWidth < 637 ? Collapsed : Visible;
+        SearchHint.Visibility = ActualWidth < 637 || Keys("search")=="" ? Collapsed : Visible;
         SearchLabel.Visibility = ActualWidth < 575 ? Collapsed : Visible;
         ModeButton.Visibility = searching ? Collapsed : Visible;
         Maximize.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
         Maximize.ToolTip = WindowState == WindowState.Maximized ? "Восстановить" : "Развернуть";
         ModeArrow.Text = library ? "\uE70F" : "\uE72A";
         AttachLabel.Visibility = DraftImages.Children.Count > 0 ? Collapsed : Visible;
-        if (!library && !searching && ActualWidth < 558 && Status.Text.StartsWith("Esc   Сохранить")) Status.Text = "Esc   Сохранить и скрыть";
-        else if (!library && !searching && ActualWidth >= 558 && Status.Text == "Esc   Сохранить и скрыть") Status.Text += "        " + Hint("next").Replace(" + ", "+") + "   Ещё мысль";
+        if (!library && !searching && Status.Text==quickHint) Status.Text=quickHint=QuickHint();
     }
     void FormatVisibility()
     {
@@ -86,11 +85,11 @@ public partial class MainWindow
             list.PreviewKeyDown += (_, e) =>
             {
                 if (list.SelectedItem is not Row { Item: { } selected }) return;
-                if (e.Key == Key.Apps || e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)
+                if (e.Key == Key.Apps || Shortcut(e)==Keys("rowMenu"))
                 {
                     e.Handled = true; Actions(selected, list.ItemContainerGenerator.ContainerFromItem(list.SelectedItem) as FrameworkElement ?? list);
                 }
-                else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; CopyItem(selected); }
+                else if (Shortcut(e)==Keys("rowCopy")) { e.Handled = true; CopyItem(selected); }
             };
         }
         Quick.TextChanged += (_, _) => AttachLabel.Visibility = DraftImages.Children.Count > 0 ? Collapsed : Visible;

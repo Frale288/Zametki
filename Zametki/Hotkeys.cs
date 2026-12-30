@@ -2,7 +2,8 @@ namespace Zametki;
 
 internal static class Chords
 {
-    internal static string Caption(string chord) => Regex.Replace(chord,@"\bD([0-9])\b","$1").Replace("OemComma",",").Replace("+"," + ").Replace("Space","Пробел").Replace("Escape","Esc");
+    internal static string Caption(string chord) => Regex.Replace(chord,@"\bD([0-9])\b","$1").Replace("OemComma",",").Replace("Oem3","Ё").Replace("OemTilde","Ё").Replace("+"," + ").Replace("Space","Пробел").Replace("Escape","Esc");
+    internal static string FieldText(string chord)=>chord==""?"Не назначено":Caption(chord);
     internal static string Read(KeyEventArgs e)
     {
         var key=e.Key==Key.System?e.SystemKey:e.Key;
@@ -33,16 +34,29 @@ internal static class Chords
 
 public partial class MainWindow
 {
+    static readonly Dictionary<string,(string name,string keys)> ExtraKeys=new()
+    {
+        ["back"]=("Закрыть слой или сохранить и скрыть","Escape"),
+        ["rowMenu"]=("Действия в списке","Shift+F10"),["rowCopy"]=("Скопировать строку","Ctrl+C"),
+        ["formatB"]=("Жирный шрифт","Ctrl+B"),["formatI"]=("Курсив","Ctrl+I"),
+        ["formatH"]=("Заголовок","Ctrl+H"),["formatL"]=("Список","Ctrl+L"),
+        ["formatM"]=("Чек-лист","Ctrl+M"),["formatU"]=("Ссылка","Ctrl+U"),
+        ["formatCode"]=("Блок кода",Chords.Format(Key.Oem3,ModifierKeys.Control))
+    };
+    static string FormatId(Key key)=>key==Key.Oem3?"formatCode":"format"+key;
+    static readonly Dictionary<string,Key> FormatKeys=new[]{Key.B,Key.I,Key.L,Key.H,Key.Oem3,Key.M,Key.U}.ToDictionary(FormatId);
     internal static readonly Dictionary<string,(string name,string keys)> BoardKeys=new()
     {
         ["clipboard"]=("Открыть или скрыть буфер обмена","Ctrl+Alt+V"),
         ["cbPaste"]=("Вставить","Enter"),["cbPlain"]=("Вставить без оформления","Shift+Enter"),
         ["cbCopy"]=("Только скопировать","Ctrl+Enter"),["cbPreview"]=("Крупный просмотр","Space"),
+        ["cbCopyAlt"]=("Копировать строку","Ctrl+C"),["cbCopyInsert"]=("Копировать строку (доп.)","Ctrl+Insert"),
         ["cbEdit"]=("Редактировать","F2"),["cbPin"]=("Закрепить запись","Ctrl+P"),
         ["cbFind"]=("Поиск","Ctrl+F"),["cbAll"]=("Выбрать всё","Ctrl+A"),
         ["cbDelete"]=("В корзину","Delete"),["cbBack"]=("Закрыть слой или окно","Escape"),
         ["cbUp"]=("Переместить выше","Alt+Up"),["cbDown"]=("Переместить ниже","Alt+Down"),
         ["cbNext"]=("Вставить следующий из очереди","Ctrl+Shift+Enter"),
+        ["cbTop"]=("В начало списка","Ctrl+Home"),
         ["cbMenu"]=("Действия","Shift+F10"),["cbSettings"]=("Настройки буфера","Ctrl+OemComma")
     };
     static Dictionary<string,(string name,string keys)> AllKeys
@@ -51,7 +65,7 @@ public partial class MainWindow
         {
             if(allKeys!=null)return allKeys;
             for(int i=1;i<=9;i++)BoardKeys["cb"+i]=("Вставить строку "+i,"Ctrl+D"+i);
-            return allKeys=Defaults.Concat(BoardKeys).ToDictionary();
+            return allKeys=Defaults.Concat(ExtraKeys).Concat(BoardKeys).ToDictionary();
         }
     }
     static Dictionary<string,(string name,string keys)>? allKeys;
@@ -118,7 +132,7 @@ public partial class MainWindow
     internal bool Capturing=>capture!=null;
     internal void EndCapture()
     {
-        if(capture is {} b){b.Content=Chords.Caption((string)b.Tag);b.ToolTip=null;capture=null;}
+        if(capture is {} b){b.Content=Chords.FieldText((string)b.Tag);b.ToolTip=null;capture=null;}
     }
     void AcceptCapture(string chord)
     {
@@ -138,7 +152,7 @@ public partial class MainWindow
         {
             bool global=id is "global" or "clipboard";
             var row=new DockPanel{Margin=new(0,3,0,3)};
-            var b=fields[id]=new Button{Content=Hint(id),Tag=Keys(id),HorizontalContentAlignment=HorizontalAlignment.Center,MinWidth=114,Padding=new(4,5,4,5)};
+            var b=fields[id]=new Button{Content=Chords.FieldText(Keys(id)),Tag=Keys(id),HorizontalContentAlignment=HorizontalAlignment.Center,MinWidth=114,Padding=new(4,5,4,5)};
             b.SetResourceReference(BackgroundProperty,"Chip");
             System.Windows.Automation.AutomationProperties.SetName(b,AllKeys[id].name);
             void Begin(){
@@ -154,17 +168,26 @@ public partial class MainWindow
                 if(Chords.Valid(s,global))AcceptCapture(s);
                 else if(e.Key is >=Key.A and <=Key.Z or >=Key.D0 and <=Key.D9)b.Content="Добавьте Ctrl, Alt, Shift или Win";
             };
-            var change=Btn("Изменить",Begin);
-            var reset=Btn("Сбросить",()=>{EndCapture();b.Tag=AllKeys[id].keys;b.Content=Chords.Caption((string)b.Tag);});
-            foreach(var x in new[]{reset,change}){x.Padding=new(7,4,7,4);DockPanel.SetDock(x,Dock.Right);row.Children.Add(x);}
+            void Set(string chord){EndCapture();b.Tag=chord;b.Content=Chords.FieldText(chord);}
+            void Add(Button x){
+                x.Padding=new(7,4,7,4);DockPanel.SetDock(x,Dock.Right);row.Children.Add(x);
+                System.Windows.Automation.AutomationProperties.SetName(x,x.Content+" · "+AllKeys[id].name);
+            }
+            Add(Btn("Сбросить",()=>Set(AllKeys[id].keys),"Вернуть исходное сочетание"));
+            if(!global){
+                var remove=Btn("Убрать",()=>Set(""),"Оставить команду без сочетания");
+                remove.SetBinding(IsEnabledProperty,new System.Windows.Data.Binding("Tag.Length"){Source=b});
+                Add(remove);
+            }
+            Add(Btn("Изменить",Begin));
             var name=new TextBlock{Text=AllKeys[id].name,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,8,0)};
-            name.Width=board?186:269;
+            name.Width=board?172:218;
             row.Children.Add(name);row.Children.Add(b);panel.Children.Add(row);
         }
         if(!board)Field("global");
         Field("clipboard");
         Label(board?"В списке буфера":"В окне заметок");
-        foreach(var id in (board?BoardKeys:Defaults).Keys.Where(k=>k is not ("global" or "clipboard")))Field(id);
+        foreach(var id in (board?BoardKeys.Keys.AsEnumerable():Defaults.Keys.Concat(ExtraKeys.Keys)).Where(k=>k is not ("global" or "clipboard")))Field(id);
         return fields;
     }
     internal bool CommitKeys(Dictionary<string,Button> fields,Window owner)
@@ -179,9 +202,13 @@ public partial class MainWindow
     {
         var proposed=AllKeys.Keys.ToDictionary(k=>k,k=>updates.GetValueOrDefault(k,Keys(k)));
         foreach(var (id,s) in proposed){
+            if(s==""){
+                if(id is "global" or "clipboard")return "Для вызова заметок и буфера обмена нужны два сочетания.";
+                continue;
+            }
             if(!Chords.Valid(s,id is "global" or "clipboard"))return "Нажмите сочетание с модификатором или функциональную клавишу.";
-            if(s is "Ctrl+C" or "Ctrl+V" or "Ctrl+Z" or "Ctrl+Y" or "Ctrl+X" or "Alt+F4" ||
-                s=="Ctrl+A"&&id!="cbAll" || !BoardKeys.ContainsKey(id)&&s is "Ctrl+B" or "Ctrl+I" or "Ctrl+U" or "Ctrl+M" or "Ctrl+L" or "Ctrl+H" or "Ctrl+Oem3")
+            if(s is "Ctrl+V" or "Ctrl+Z" or "Ctrl+Y" or "Ctrl+X" or "Alt+F4" ||
+                s=="Ctrl+C"&&id is not ("rowCopy" or "cbCopyAlt") || s=="Ctrl+Insert"&&id!="cbCopyInsert" || s=="Ctrl+A"&&id!="cbAll")
                 return Chords.Caption(s)+" используется редактором или Windows.";
             foreach(var (other,t) in proposed)
                 if(id!=other && s==t && (id is "global" or "clipboard" || BoardKeys.ContainsKey(id)==BoardKeys.ContainsKey(other)))

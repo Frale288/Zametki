@@ -4,7 +4,18 @@ namespace Zametki;
 internal record Lease(long Value=0,string Unit="дней")
 {
     public static readonly string[] Units={"минут","часов","дней","недель","месяцев","лет"};
-    public string Caption=>Value<=0?"Бессрочно":Value+" "+Unit;
+    public string Caption
+    {
+        get{
+            if(Value<=0)return "Бессрочно";
+            var (one,few)=Unit switch{
+                "минут"=>("минута","минуты"),"часов"=>("час","часа"),"недель"=>("неделя","недели"),
+                "месяцев"=>("месяц","месяца"),"лет"=>("год","года"),_=>("день","дня")
+            };
+            var ending=Value%100 is >=11 and <=14?Unit:(Value%10) switch{1=>one,2 or 3 or 4=>few,_=>Unit};
+            return Value+" "+ending;
+        }
+    }
     public long Until(long stamp)
     {
         if(Value<=0)return 0;
@@ -26,7 +37,7 @@ internal record ClipPolicy
     public bool Pins {get;set;}=true;
     public bool Stars {get;set;}=true;
     public bool Albums {get;set;}=true;
-    public void Resolve(Fragment c)
+    public void Resolve(Fragment c,bool describe=true)
     {
         var custom=ByType.GetValueOrDefault(c.Kind);
         var term=c.Own??c.Auto??custom??Default;
@@ -34,6 +45,7 @@ internal record ClipPolicy
         var guard=c.Own?.Value==0?"Бессрочно для записи":Pins&&c.Pin?"Закреплено":Stars&&c.Star?"Избранное":Albums&&c.Groups.Count>0?"В коллекции":"";
         var when=term.Until(c.Last);
         c.Guard=guard!="";c.Due=c.Guard?0:when;
+        if(!describe)return;
         c.Reason=c.Guard?guard+(when>0?" · срок отменён":""):why+" · "+(when==0?"бессрочно":Fragment.Date(when).ToString("dd.MM.yyyy HH:mm"));
     }
 }
@@ -105,6 +117,7 @@ internal sealed class Fragment
     public static string Size(long bytes)=>bytes>=1048576?$"{bytes/1048576d:0.##} МБ":bytes>=1024?$"{bytes/1024d:0.#} КБ":bytes+" Б";
     public static string Join(params string[] values)=>string.Join(", ",values.SelectMany(v=>v.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)).Distinct(StringComparer.OrdinalIgnoreCase));
     public long Id,First,Last,Rank,Used,Bytes,Due,Copies=1,Uses;
+    public int Position;
     public string Title="",Text="",Kind="Текст",Source="Неизвестно",Tags="",Comment="",Ocr="",Asset="",Hash="",Reason="";
     public bool Pin,Star,Trash,Guard;
     public long PolicyId;

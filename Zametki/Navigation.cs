@@ -117,7 +117,7 @@ public partial class MainWindow
         ChangeMode(true); Rows.UnselectAll(); OpenEntry(e, true, row.Hit); Refresh();
         if (Rows.SelectedItem != null) Rows.ScrollIntoView(Rows.SelectedItem);
         LinkPage();
-        if (backToSearch) Status.Text = "Esc   Вернуться к результатам поиска";
+        if (backToSearch) Status.Text = KeyAction("back","Вернуться к результатам поиска");
     }
     partial void CloseLayer(ref bool handled)
     {
@@ -137,7 +137,7 @@ public partial class MainWindow
     {
         if (!library || edit == null) return;
         focusMode = !focusMode; LayoutPanels(); AnimateIn(EditPanel); Editor.Focus();
-        Status.Text = focusMode ? "Режим концентрации     ·     Esc   Вернуть панели" : "Esc   Сохранить и скрыть";
+        Status.Text = focusMode ? WithKey("Режим концентрации","back") : KeyAction("back","Сохранить и скрыть");
     }
     partial void HandleKey(KeyEventArgs e, string command)
     {
@@ -146,10 +146,10 @@ public partial class MainWindow
             if (searching && command is not ("search" or "new" or "notes" or "pocket" or "settings")) return;
             DoAction(command); return;
         }
-        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.B or Key.I or Key.L or Key.H or Key.Oem3 or Key.M or Key.U)
+        if (Keyboard.FocusedElement == Editor || Keyboard.FocusedElement == Quick)
         {
-            if (Keyboard.FocusedElement == Editor || Keyboard.FocusedElement == Quick) { ApplyFormat(e.Key); e.Handled = true; }
-            return;
+            var chord=Shortcut(e);
+            foreach(var (id,key) in FormatKeys)if(Keys(id)==chord){ApplyFormat(key);e.Handled=true;return;}
         }
         if (Keyboard.Modifiers != ModifierKeys.None) return;
         if (CompactList.IsVisible)

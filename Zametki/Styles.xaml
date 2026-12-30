@@ -121,7 +121,9 @@
    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="square" Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter TargetName="square" Property="BorderThickness" Value="2"/></Trigger>
   </ControlTemplate.Triggers>
  </ControlTemplate></Setter.Value></Setter>
- <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Padding" Value="4,0"/></Style>
+  <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Padding" Value="4,0"/>
+  <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/><Setter Property="Cursor" Value="Arrow"/></Trigger></Style.Triggers>
+ </Style>
  <Style TargetType="ToolTip"><Setter Property="Background" Value="{DynamicResource Paper}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Padding" Value="9,5"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
  <Style TargetType="GridSplitter"><Setter Property="Background" Value="{DynamicResource Line}"/><Setter Property="Width" Value="5"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="GridSplitter"><Border Background="{DynamicResource ListBy}"><Border Width="1" Background="{TemplateBinding Background}"/></Border></ControlTemplate></Setter.Value></Setter><Setter Property="HorizontalAlignment" Value="Stretch"/></Style>
  <Style TargetType="ContextMenu">

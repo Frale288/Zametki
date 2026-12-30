@@ -256,7 +256,8 @@ public partial class MainWindow : Window
     static string Shortcut(KeyEventArgs e) => Chords.Read(e);
     void OnKey(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape) { e.Handled = true; if (e.IsRepeat) return; bool handled = false; CloseLayer(ref handled); if (!handled) Finish(true); return; }
+        string chord = Shortcut(e);
+        if (chord == Keys("back")) { e.Handled = true; if (e.IsRepeat) return; bool handled = false; CloseLayer(ref handled); if (!handled) Finish(true); return; }
         if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is TextBox target && (target == Quick || target == Editor))
         {
             // Plain WPF TextBox can disable the Paste command for bitmap-only data.
@@ -276,7 +277,6 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) { Status.Text = "Не удалось вставить. " + ex.Message; }
         }
-        string chord = Shortcut(e);
         string cmd = Defaults.Keys.FirstOrDefault(id => id!="global" && Keys(id) == chord) ?? "";
         if (cmd.Length > 0) { e.Handled = true; if (e.IsRepeat) return; }
         if (cmd == "quick") { DoAction("closeSearch"); backToSearch = false; ChangeMode(false); Quick.Focus(); return; }

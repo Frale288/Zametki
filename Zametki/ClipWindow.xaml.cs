@@ -27,18 +27,19 @@ internal partial class ClipWindow:Window
     Func<bool>? leaveCheck;
     Action? back;
     long[] queue=Array.Empty<long>();
-    internal readonly ObservableCollection<Fragment> items=new();
+    internal ObservableCollection<Fragment> items=new();
+    ClipView? loadedView;
     Fragment? Current=>List.SelectedItem as Fragment;
     CancellationTokenSource? searchToken;
     long version;
     bool all;
-    int countVisible;
+    bool draggingScroll,reloadAfterDrag;
     Dictionary<string,BitmapSource> thumbs=new();
     Queue<string> thumbOrder=new();
     readonly Dictionary<string,Button> typeButtons=new();
     readonly Dictionary<string,Button> routes=new();
     readonly DispatcherTimer expires=new();
-    string KeyName(string id)=>Notes.BoardHint(id);
+    internal string KeyName(string id)=>Notes.BoardHint(id);
     internal ClipWindow(ClipService s)
     {
         service=s;InitializeComponent();
@@ -59,9 +60,15 @@ internal partial class ClipWindow:Window
             if(Row(e.OriginalSource) is {} row){if(!row.IsSelected)List.SelectedItem=row.DataContext;e.Handled=true;Actions(row);}
         };
         List.MouseDoubleClick+=(_,e)=>{if(Row(e.OriginalSource)!=null&&e.ChangedButton==MouseButton.Left)Execute("cbPaste");};
+        List.AddHandler(Thumb.DragStartedEvent,new DragStartedEventHandler((_,_)=>draggingScroll=true),true);
+        List.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler((_,_)=>{
+            draggingScroll=false;
+            if(reloadAfterDrag){reloadAfterDrag=false;Reload(true);}
+            else if(Scroller(List) is {} scroll&&scroll.ScrollableHeight-scroll.VerticalOffset<=12)More();
+        }),true);
         List.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((_,e)=>{
-            if(e.VerticalChange!=0||e.ViewportHeightChange!=0)NumberRows();
-            if(e.VerticalChange>0&&e.ExtentHeight-e.VerticalOffset-e.ViewportHeight<640)More();
+            UpdateTop(e.VerticalOffset);
+            if(e.VerticalChange>0&&e.ExtentHeight-e.VerticalOffset-e.ViewportHeight<=12)More();
         }));
         DragOrder();
         Search.TextChanged+=(_,_)=>{
@@ -110,15 +117,19 @@ internal partial class ClipWindow:Window
     }
     internal void UpdateKeys()
     {
-        Gear.ToolTip="Настройки буфера · "+KeyName("cbSettings");
+        string Tip(string name,string id)=>KeyName(id)==""?name:name+" · "+KeyName(id);
+        string ActionHint(string id,string name)=>KeyName(id)==""?"":KeyName(id)+"   "+name;
+        Gear.ToolTip=Tip("Настройки буфера","cbSettings");
+        ToTop.ToolTip=Tip("В начало списка","cbTop");
         Wide.ToolTip=P.Expanded?"Компактный режим":"Расширенный режим";Wide.Content=P.Expanded?"\uE73F":"\uE740";
         bool active=P.Recording(Fragment.Now);
         RecordText.Text=P.Private?"Приватно":!P.Enabled?"Отключено":active?"Запись":P.Pause==long.MaxValue?"Пауза":"До "+Fragment.Date(P.Pause).ToString("HH:mm");
         PauseGlyph.Text=active?"\uE769":"\uE768";
         Dot.Fill=active?Brushes.MediumAquamarine:P.Enabled?Brushes.Goldenrod:(Brush)FindResource("Mute");
-        HintBar.Text=layer!=""?KeyName("cbBack")+"   Назад":all?"Выбраны все результаты":List.SelectedItems.Count>1?"Выбрано   "+List.SelectedItems.Count:
-            KeyName("cbPaste")+"   Вставить      "+KeyName("cbPlain")+"   Без оформления";
+        HintBar.Text=layer!=""?ActionHint("cbBack","Назад"):all?"Выбраны все результаты":List.SelectedItems.Count>1?"Выбрано   "+List.SelectedItems.Count:
+            string.Join("      ",new[]{ActionHint("cbPaste","Вставить"),ActionHint("cbPlain",ActualWidth<540?"Текст":"Без оформления")}.Where(s=>s!=""));
         MoreButton.Visibility=layer==""?Visible:Collapsed;
+        UpdateTop(Scroller(List)?.VerticalOffset??0);
         QueueButton.Visibility=layer==""&&queue.Length>0?Visible:Collapsed;QueueButton.Content="Очередь · "+queue.Length;
         Caption.Text=layer=="settings"?"Настройки буфера":section=="История"||large||layer!=""?"Буфер обмена":section.TrimStart('@');
     }
@@ -174,6 +185,7 @@ internal partial class ClipWindow:Window
     }
     internal bool Leave(bool restore)
     {
+        if(reviewing)return false;
         if(!IsVisible)return true;
         if(suspended&&service.Locked){Invocation++;Hide();return true;}
         if(leaveCheck!=null&&!leaveCheck())return false;
@@ -200,7 +212,8 @@ internal partial class ClipWindow:Window
     internal void Purge()
     {
         expires.Stop();searchToken?.Cancel();version++;restoring=true;all=false;items.Clear();restoring=false;
-        numbered.Clear();Details.Children.Clear();thumbs.Clear();thumbOrder.Clear();fetching=false;loading=false;
+        draggingScroll=reloadAfterDrag=hasMore=false;
+        Details.Children.Clear();thumbs.Clear();thumbOrder.Clear();fetching=false;loading=false;
         if(layer is "preview" or "edit" or "queue"){leaveCheck=null;back=null;ClearLayer();}
     }
     void BuildNav()
@@ -237,12 +250,14 @@ internal partial class ClipWindow:Window
     internal void Reload(bool preserve=false)
     {
         if(!IsVisible||layer!=""||P.Private||service.Locked)return;
+        if(preserve&&draggingScroll){reloadAfterDrag=true;return;}
+        if(loadedView!=View)preserve=false;
         Highlights();pendingCommand=null;loading=true;fetching=false;hasMore=false;
         searchToken?.Cancel();searchToken=new();version++;
         if(!preserve){restoring=true;items.Clear();restoring=false;all=false;Details.Children.Clear();Empty.Visibility=Collapsed;}
         LoadPage(0,preserve);
     }
-    void More(){if(!fetching&&hasMore)LoadPage(items.Count,true);}
+    void More(){if(!fetching&&hasMore&&!draggingScroll&&IsVisible&&layer=="")LoadPage(items.Count,true);}
     async void LoadPage(int offset,bool preserve)
     {
         fetching=true;var token=searchToken!.Token;var q=Search.Text;var v=View with {};var where=section;
@@ -250,18 +265,36 @@ internal partial class ClipWindow:Window
             int limit=offset>0?80:Math.Max(preserve?items.Count:0,Math.Max(32,(int)(List.ActualHeight/26)+6));
             var page=await service.Run(d=>d.Search(q,where,v,offset,limit,token),token);
             if(token.IsCancellationRequested)return;
-            var ids=preserve?List.SelectedItems.Cast<Fragment>().Select(c=>c.Id).ToHashSet():new();
-            var scroll=Scroller(List);double position=scroll?.VerticalOffset??0;
-            restoring=true;
-            if(offset==0)items.Clear();
-            foreach(var c in page)if(c.Due==0||c.Due>Fragment.Now)items.Add(c);
-            if(offset==0){
-                foreach(var c in items.Where(c=>ids.Contains(c.Id)))List.SelectedItems.Add(c);
-                if(items.Count>0&&List.SelectedItems.Count==0)List.SelectedIndex=0;
-                scroll?.ScrollToVerticalOffset(preserve?position:0);
+            if(draggingScroll&&preserve){
+                fetching=loading=false;
+                if(offset==0)reloadAfterDrag=true;
+                return;
             }
+            var ids=preserve&&offset==0&&!all?List.SelectedItems.Cast<Fragment>().Select(c=>c.Id).ToHashSet():new();
+            var scroll=Scroller(List);
+            int position=preserve?(int)(scroll?.VerticalOffset??0):0;
+            // Logical offsets count rows, so changes in row height do not move the viewport.
+            long anchor=position>0&&position<items.Count?items[position].Id:0;
+            restoring=true;
+            var more=page.Count==limit;
+            var now=Fragment.Now;
+            page.RemoveAll(c=>c.Due>0&&c.Due<=now);
+            for(int i=0;i<page.Count;i++){
+                page[i].Position=offset+i+1;
+                if(page[i].Id==anchor)position=offset+i;
+            }
+            if(offset==0){
+                // Replacing a long result in one pass avoids a WPF notification per old row.
+                loadedView=v;
+                items=new(page);List.ItemsSource=items;
+                if(ids.Count>0)foreach(var c in items.Where(c=>ids.Contains(c.Id)))List.SelectedItems.Add(c);
+                if(items.Count>0&&List.SelectedItems.Count==0)List.SelectedIndex=0;
+            }else foreach(var c in page)items.Add(c);
             if(all)List.SelectAll();
-            restoring=false;hasMore=page.Count==limit;loading=false;fetching=false;
+            // WPF can pin a viewer at its former end when the next page arrives.
+            // Reapply the first visible index instead of following the growing extent.
+            scroll?.ScrollToVerticalOffset(position);
+            restoring=false;hasMore=more;loading=false;fetching=false;
             Empty.Visibility=items.Count==0?Visible:Collapsed;
             bool filtered=q!=""||View.Extra||View.Kind!="Все";
             EmptySymbol.Text=filtered?"\uE721":P.Recording(Fragment.Now)?"\uE77F":"\uE769";
@@ -270,7 +303,6 @@ internal partial class ClipWindow:Window
             var due=items.Where(c=>c.Due>0).Select(c=>c.Due).DefaultIfEmpty().Min();
             expires.Stop();if(due>0){expires.Interval=TimeSpan.FromMilliseconds(Math.Clamp(due-Fragment.Now,1,86400000));expires.Start();}
             if(offset==0){UpdateKeys();RenderDetails();}
-            _=Dispatcher.BeginInvoke(DispatcherPriority.Loaded,NumberRows);
             if(pendingCommand!=null){var action=pendingCommand;pendingCommand=null;Execute(action);}
         }catch(Exception e){if(!token.IsCancellationRequested){restoring=loading=fetching=false;service.Fail(e);}}
     }
@@ -280,17 +312,12 @@ internal partial class ClipWindow:Window
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(o);i++)if(Scroller(VisualTreeHelper.GetChild(o,i)) is {} result)return result;
         return null;
     }
-    internal readonly List<Fragment> numbered=new();
-    void NumberRows()
+    void UpdateTop(double offset)=>ToTop.Visibility=layer==""&&offset>0?Visible:Collapsed;
+    void ToStart()
     {
-        numbered.Clear();countVisible=0;
-        var viewport=Scroller(List);
-        double h=viewport?.ViewportHeight??List.ActualHeight;
-        foreach(var row in Descendants<ClipRow>(List).OrderBy(el=>el.TranslatePoint(new Point(),List).Y)){
-            var p=row.TranslatePoint(new Point(),List).Y;
-            if(p+row.ActualHeight>10&&p<h-10&&row.DataContext is Fragment clip&&countVisible<9){numbered.Add(clip);row.Number(++countVisible);}
-            else row.Number(0);
-        }
+        if(items.Count>0)List.SelectedIndex=0;
+        Scroller(List)?.ScrollToTop();
+        Search.Focus();
     }
     internal static IEnumerable<T> Descendants<T>(DependencyObject o) where T:DependencyObject
     {
@@ -302,13 +329,13 @@ internal partial class ClipWindow:Window
     internal string Group(Fragment c)
     {
         if(View.Sort!="Копирование")return "";
-        int index=items.IndexOf(c);
+        int index=c.Position-1;
         if(c.Pin)return index==0?"Закреплённые":"";
         var day=Fragment.Date(c.Rank).Date;
-        if(index>0&&!items[index-1].Pin&&Fragment.Date(items[index-1].Rank).Date==day)return "";
+        if(index>0&&index<items.Count&&!items[index-1].Pin&&Fragment.Date(items[index-1].Rank).Date==day)return "";
         return day==DateTime.Today?"Сегодня":day==DateTime.Today.AddDays(-1)?"Вчера":day.ToString("d MMMM yyyy");
     }
-    internal async void Thumb(Image img,Fragment c)
+    internal async void LoadThumbnail(Image img,Fragment c)
     {
         if(c.Asset=="")return;
         img.Tag=c.Id;var gen=version;
@@ -331,7 +358,7 @@ internal partial class ClipWindow:Window
     void HandleBoardChord(KeyEventArgs e,string chord)
     {
         var id=MainWindow.BoardKeys.Keys.FirstOrDefault(x=>x!="clipboard"&&Notes.BoardKey(x)==chord);
-        if(e.Key==Key.Escape||id=="cbBack"){
+        if(id=="cbBack"){
             e.Handled=true;if(e.IsRepeat)return;
             if(layer==""||layer=="gate")Leave(true);else Back();
             return;
@@ -344,9 +371,15 @@ internal partial class ClipWindow:Window
             if(layer=="preview"&&id=="cbPreview"&&Keyboard.FocusedElement is not TextBox){e.Handled=true;Back();}
             return;
         }
+        if(chord is "Ctrl+A" or "Ctrl+Home"&&id==null&&List.IsKeyboardFocusWithin){e.Handled=true;return;}
         if(Keyboard.Modifiers==ModifierKeys.None && e.Key is Key.Up or Key.Down && Search.IsKeyboardFocusWithin){
             e.Handled=true;if(items.Count==0)return;
-            List.SelectedIndex=Math.Clamp(List.SelectedIndex+(e.Key==Key.Up?-1:1),0,items.Count-1);List.ScrollIntoView(Current);
+            int next=List.SelectedIndex+(e.Key==Key.Up?-1:1);
+            if(Scroller(List) is {} viewer){
+                int top=(int)viewer.VerticalOffset,bottom=top+(int)viewer.ViewportHeight-1;
+                if(List.SelectedIndex<top||List.SelectedIndex>bottom)next=e.Key==Key.Up?bottom:top;
+            }
+            List.SelectedIndex=Math.Clamp(next,0,items.Count-1);List.ScrollIntoView(Current);
             if(List.SelectedIndex>=items.Count-3)More();return;
         }
         if(Keyboard.FocusedElement is TextBox && (Keyboard.FocusedElement!=Search||chord is "Space" or "Delete" or "Ctrl+A" or "Ctrl+C" or "Ctrl+V" or "Ctrl+X" or "Ctrl+Z" or "Ctrl+Y"||!chord.Contains('+')&&e.Key!=Key.Enter&&e.Key is not (>=Key.F1 and <=Key.F24)))return;
@@ -416,6 +449,7 @@ internal partial class ClipWindow:Window
     }
     void Back()
     {
+        if(reviewing)return;
         if(leaveCheck!=null&&!leaveCheck())return;
         if(back!=null){var b=back;back=null;leaveCheck=null;b();return;}
         ClearLayer();if(P.Private||service.Locked||!P.Asked)Gate();else Reload(true);

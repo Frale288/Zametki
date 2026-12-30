@@ -57,6 +57,7 @@ public partial class MainWindow
     {
         var s=clips!;var p=s.P;var img=SamplePic();
         if(arg.StartsWith("--clip-tray")){await TrayChecks(arg);return;}
+        if(arg.StartsWith("--clip-history")){await HistoryChecks(arg);return;}
         if(arg=="--clip-peer"){await PeerCheck();return;}
         if(arg=="--clip-native"){await NativeBoardChecks();return;}
         if(arg=="--clip-collision"||arg=="--clip-tests"||arg=="--clip-upgrade"||arg=="--clip-resume"){await MoreBoardTests(arg);return;}
@@ -68,6 +69,18 @@ public partial class MainWindow
             await s.Work(d=>d.Seed(n,mix,img));
             Expect(await s.Run(d=>d.Scalar("SELECT count(*) FROM item")==n&&d.Search((n-1).ToString("00000000"),"История",new()).Count==1),"size and unique full-text match");
             Log("seed "+n+" time "+seed.Elapsed.TotalSeconds+" bytes "+new FileInfo(s.Store.FileName).Length+" images="+(mix?n/10:0)+" distinct images="+await s.Run(d=>d.Scalar("SELECT count(*) FROM image")));
+            await s.Work(d=>{
+                var time=Fragment.Now;
+                var expected=d.Scalar("SELECT count(*) FROM item WHERE last<=@p0",time-7*86400000L);
+                var revision=d.Revision;
+                d.Clock=()=>time;
+                try{
+                    var watch=Stopwatch.StartNew();
+                    var forecast=d.Policy(new(){Default=new(7)},true);
+                    Log($"7 days: {forecast.Count} of {forecast.Reviewed} in {watch.ElapsedMilliseconds} ms");
+                    Expect(forecast.Count==expected&&forecast.Reviewed==n&&d.Revision==revision,"all rows counted, forecast writes nothing");
+                }finally{d.Clock=()=>Fragment.Now;}
+            });
             var ready=new List<double>();var frame=new List<double>();var full=new List<double>();int focus=0;
             for(int i=0;i<32;i++){
                 var sw=Stopwatch.StartNew();s.Toggle(false);var w=s.Window!;var r=sw.Elapsed.TotalMilliseconds;

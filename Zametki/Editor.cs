@@ -31,7 +31,8 @@ public partial class MainWindow
         FindBar.Children.Add(find);
         foreach (var (k, t, hint) in new[] { (Key.H, "H", "Заголовок"), (Key.B, "Ж", "Жирный"), (Key.I, "К", "Курсив"), (Key.L, "•", "Список"), (Key.M, "☑", "Чек-лист"), (Key.Oem3, "‹ ›", "Код"), (Key.U, "↗", "Ссылка") })
         {
-            var b = Btn(t, () => ApplyFormat(k), hint + " · Ctrl + " + (k == Key.Oem3 ? "`" : k));
+            var b = Btn(t, () => ApplyFormat(k), hint);
+            b.Tag=FormatId(k);
             b.Focusable = false;
             if (k == Key.B) b.FontWeight = FontWeights.Bold; if (k == Key.I) b.FontStyle = FontStyles.Italic;
             FormatBar.Children.Add(b);
@@ -119,9 +120,9 @@ public partial class MainWindow
     {
         if (edit == null) return;
         EditorMeta.Text = (edit.Folder != "" ? edit.Folder : edit.Note ? "Заметка" : "Карман") + "   /   " + edit.Date.ToString("d MMMM");
-        pin.Content = edit.Pin ? "\uE77A" : "\uE718"; pin.ToolTip = (edit.Pin ? "Открепить" : "Закрепить запись") + " · " + Hint("pin");
+        pin.Content = edit.Pin ? "\uE77A" : "\uE718"; pin.ToolTip = WithKey(edit.Pin ? "Открепить" : "Закрепить запись","pin");
         star.Content = edit.Star ? "\uE735" : "\uE734"; star.ToolTip = edit.Star ? "Убрать из избранного" : "В избранное";
-        reading.Content = preview ? "\uE70F" : "\uE890"; reading.ToolTip = (preview ? "Редактировать" : "Читать Markdown") + " · " + Hint("preview");
+        reading.Content = preview ? "\uE70F" : "\uE890"; reading.ToolTip = WithKey(preview ? "Редактировать" : "Читать Markdown","preview");
         label.Content = edit.Color == "" ? "Выбрать цвет" : edit.Color + " метка";
         pin.SetResourceReference(ForegroundProperty, edit.Pin ? "Accent" : "Mute"); star.SetResourceReference(ForegroundProperty, edit.Star ? "Accent" : "Mute");
     }

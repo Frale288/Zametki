@@ -2,7 +2,18 @@ using Microsoft.Data.Sqlite;
 using System.Security.Cryptography;
 namespace Zametki;
 
-internal record Cleanup(long Count,long Bytes,bool Blocked);
+internal sealed class ChangedHistoryException:Exception;
+
+internal record Cleanup(long Count,long Bytes,bool Blocked,long Reviewed=0,long Protected=0,long NextDue=0)
+{
+    // Called inside the transaction. Expiry can advance while the dialogs are open,
+    // even if no one else has written to the database.
+    internal Cleanup Verify(Cleanup? approved)
+    {
+        if(approved!=null&&this!=approved)throw new ChangedHistoryException();
+        return this;
+    }
+}
 internal partial class ClipStore(string root):IDisposable
 {
     internal string FileName=>Path.Combine(root,"history.db");
@@ -125,13 +136,15 @@ internal partial class ClipStore(string root):IDisposable
         });
     }
     public Cleanup LastClean=new(0,0,false);
-    public Cleanup Change(IEnumerable<long> ids,ClipPolicy policy,Action<Fragment> fn,bool content=false,bool forecast=false)
+    public Cleanup Change(IEnumerable<long> ids,ClipPolicy policy,Action<Fragment> fn,bool content=false,bool forecast=false,Cleanup? approved=null)
     {
         var clean=Atom(()=>{
+            long reviewed=0,guarded=0;
             foreach(var id in ids)if(Get(id,content) is {} c){
                 fn(c);if(content)c.Prepare();Effective(c,policy).Resolve(c);Put(c);
+                reviewed++;if(c.Guard)guarded++;
             }
-            return Sweep(policy);
+            return (Sweep(policy) with{Reviewed=reviewed,Protected=guarded,NextDue=Next()}).Verify(approved);
         },forecast);
         if(!forecast)LastClean=clean;
         return clean;
@@ -145,10 +158,10 @@ internal partial class ClipStore(string root):IDisposable
             return true;
         });
     }
-    public void Album(string name,string replacement,ClipPolicy p)
+    public Cleanup Album(string name,string replacement,ClipPolicy p,bool forecast=false,Cleanup? approved=null)
     {
         var ids=Ids("SELECT id FROM item WHERE EXISTS (SELECT 1 FROM json_each(groupset) WHERE value=@p0)",name);
-        Change(ids,p,c=>{c.Groups.Remove(name);if(replacement!=""&&!c.Groups.Contains(replacement))c.Groups.Add(replacement);});
+        return Change(ids,p,c=>{c.Groups.Remove(name);if(replacement!=""&&!c.Groups.Contains(replacement))c.Groups.Add(replacement);},forecast:forecast,approved:approved);
     }
     long[] Ids(string sql,params object?[] args){using var cmd=Cmd(sql,args);using var r=cmd.ExecuteReader();var ids=new List<long>();while(r.Read())ids.Add(r.GetInt64(0));return ids.ToArray();}
     public static string Flip(string word)
@@ -209,26 +222,41 @@ internal partial class ClipStore(string root):IDisposable
     }
 
     public long Revision=>Scalar("SELECT total_changes()");
-    public Cleanup Policy(ClipPolicy p,bool forecast,bool onlyNew=false,ClipPolicy? previous=null)=>Atom(()=>{
+    public Cleanup Policy(ClipPolicy p,bool forecast,bool onlyNew=false,ClipPolicy? previous=null,Cleanup? approved=null)=>Atom(()=>{
         if(onlyNew){
             if(!forecast){
                 long id=Scalar("INSERT INTO saved_policy(policy) VALUES(@p0) RETURNING id",Pack(previous??new()));
                 Exec("UPDATE item SET frozen=@p0 WHERE frozen=0",id);
             }
-            return new Cleanup(0,0,false);
+            return new Cleanup(0,0,false).Verify(approved);
         }
-        Exec("DELETE FROM saved_policy");
-        long start=0;
+        // A time-only forecast needs neither the text nor a trial deletion of the FTS index.
+        bool readOnly=forecast&&p.Count==0&&p.Bytes==0;
+        if(!readOnly)Exec("DELETE FROM saved_policy");
+        long start=0,reviewed=0,guarded=0,expired=0,bytes=0,next=0,now=Clock();
+        using var update=Cmd("UPDATE item SET guard=@p0,due=@p1,reason=@p2,frozen=0 WHERE id=@p3",false,0L,"",0L);
         while(true){
             var batch=new List<Fragment>();
-            using(var cmd=Cmd("SELECT "+Fields+" FROM item WHERE id>@p0 ORDER BY id LIMIT 512",start))
-            using(var r=cmd.ExecuteReader())while(r.Read())batch.Add(Read(r));
+            using(var cmd=Cmd("SELECT id,kind,own,auto,last,pin,star,groupset,bytes FROM item WHERE id>@p0 ORDER BY id LIMIT 512",start))
+            using(var r=cmd.ExecuteReader())while(r.Read())batch.Add(new(){
+                Id=r.GetInt64(0),Kind=r.GetString(1),Own=Unpack<Lease>(r.GetString(2)),Auto=Unpack<Lease>(r.GetString(3)),
+                Last=r.GetInt64(4),Pin=r.GetBoolean(5),Star=r.GetBoolean(6),Groups=Unpack<List<string>>(r.GetString(7))!,Bytes=r.GetInt64(8)
+            });
             if(batch.Count==0)break;
             foreach(var c in batch){
-                p.Resolve(c);Exec("UPDATE item SET guard=@p0,due=@p1,reason=@p2,frozen=0 WHERE id=@p3",c.Guard,c.Due,c.Reason,c.Id);start=c.Id;
+                p.Resolve(c,describe:!readOnly);start=c.Id;reviewed++;if(c.Guard)guarded++;
+                if(readOnly){
+                    if(c.Due>0&&c.Due<=now){expired++;bytes+=c.Bytes;}
+                    else if(c.Due>0&&(next==0||c.Due<next))next=c.Due;
+                    continue;
+                }
+                update.Parameters[0].Value=c.Guard;update.Parameters[1].Value=c.Due;
+                update.Parameters[2].Value=c.Reason;update.Parameters[3].Value=c.Id;
+                update.ExecuteNonQuery();
             }
         }
-        return Sweep(p);
+        if(readOnly)return new Cleanup(expired,bytes,false,reviewed,guarded,next);
+        return (Sweep(p) with{Reviewed=reviewed,Protected=guarded,NextDue=Next()}).Verify(approved);
     },forecast);
     public long Next()=>Scalar("SELECT min(due) FROM item WHERE due>0");
     public Cleanup Clean(ClipPolicy p)=>LastClean=Atom(()=>Sweep(p));

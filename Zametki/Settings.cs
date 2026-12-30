@@ -115,6 +115,17 @@ public partial class MainWindow
         else resources["Lip"] = SystemColors.WindowTextBrush;
     }
     const string RunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    internal static void DependsOn(CheckBox toggle,UIElement content,bool whenChecked=true)
+    {
+        void Update(){
+            bool enabled=toggle.IsChecked==whenChecked;
+            content.IsEnabled=enabled;
+            content.Opacity=enabled?1:.45;
+        }
+        toggle.Checked+=(_,_)=>Update();
+        toggle.Unchecked+=(_,_)=>Update();
+        Update();
+    }
     void Settings()
     {
         var w = Dialog("Настройки", 775, 668);
@@ -165,15 +176,19 @@ public partial class MainWindow
         var width = Pick("Ширина текста", new object[] { 480, 580, 640, 680, 730, 860, 1000, 1500 }, pref.Measure);
         Subhead("Эффекты"); var transparency = Check("Прозрачность окна", pref.Glass); var animations = Check("Анимации", pref.Motion);
         var effects = Check("Объём и параллакс", pref.Depth);
+        DependsOn(animations,effects);
         Heading("Запуск и данные"); Subhead("При входе в Windows");
         bool autostart = Registry.CurrentUser.OpenSubKey(RunPath)?.GetValue("Zametki") is string;
         var run = Check("Запускать в трее при входе в Windows", autostart);
         Subhead("Резервные копии"); var auto = Check("Резервная копия каждый день", pref.Backups);
         var path = new TextBox { Text = BackupDir, Style = (Style)FindResource("Field"), IsReadOnly = true };
-        panel.Children.Add(path);
+        var schedule = new StackPanel();
+        panel.Children.Add(schedule);
+        schedule.Children.Add(path);
+        schedule.Children.Add(Btn("Папка копий…", () => { var d = new OpenFolderDialog { Title = "Папка резервных копий" }; if (d.ShowDialog(w) == true) path.Text = d.FolderName; }));
+        DependsOn(auto,schedule);
         var actions = new WrapPanel { Margin = new(0, 6, 0, 7) };
-        actions.Children.Add(Btn("Папка копий…", () => { var d = new OpenFolderDialog { Title = "Папка резервных копий" }; if (d.ShowDialog(w) == true) path.Text = d.FolderName; }));
-        actions.Children.Add(Btn("Создать копию", async () => { try { FlushDraft(); FlushEditor(); string dir = path.Text; string file = await writes.Read(() => db.Snapshot(dir, "Копия")); MessageBox.Show(w, file, "Копия создана"); } catch (Exception e) { Alert(e); } }));
+        actions.Children.Add(Btn("Создать копию", async () => { try { FlushDraft(); FlushEditor(); string dir = path.IsEnabled ? path.Text : BackupDir; string file = await writes.Read(() => db.Snapshot(dir, "Копия")); MessageBox.Show(w, file, "Копия создана"); } catch (Exception e) { Alert(e); } }));
         actions.Children.Add(Btn("Восстановить…", () => { w.Close(); Restore(); }));
         panel.Children.Add(actions);
         var data = new TextBlock { Text = "Данные   " + db.Home, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new(0, 7, 0, 5) };
@@ -204,7 +219,7 @@ public partial class MainWindow
                 UpdateOutsideInput();
                 pref.Font = (int)font.SelectedValue; pref.Theme = (string)theme.SelectedValue; pref.Spacing = (double)spacing.SelectedValue; pref.Measure = (int)width.SelectedValue;
                 pref.Glass = transparency.IsChecked == true; pref.Motion = animations.IsChecked == true; pref.Depth = effects.IsChecked == true;
-                pref.Backups = auto.IsChecked == true; pref.BackupDir = path.Text;
+                pref.Backups = auto.IsChecked == true; if(pref.Backups)pref.BackupDir = path.Text;
                 if (autostart != run.IsChecked)
                 {
                     using var key = Registry.CurrentUser.CreateSubKey(RunPath);
