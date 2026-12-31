@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     {
         db = store; pref = Preferences.Load(SettingsPath);
         InitializeComponent();
+        IsVisibleChanged += (_, _) => { if (!IsVisible) CopyHint.Message = ""; };
         draftDelay.Tick += (_, _) => FlushDraft();
         Closing += (_, e) => { if (!allowExit) { e.Cancel = true; Finish(true); } };
         PreviewKeyDown += OnKey;
@@ -233,7 +234,6 @@ public partial class MainWindow : Window
             default: DoAction(id); break;
         }
     }
-    void CopyText(string data) { try { Clipboard.SetText(data); Status.Text = "Скопировано"; } catch (Exception e) { Status.Text = e.Message; } }
     static readonly Dictionary<string, (string name, string keys)> Defaults = new()
     {
         ["global"] = ("Открыть или скрыть заметки", "Ctrl+Alt+N"),

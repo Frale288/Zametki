@@ -22,18 +22,11 @@ public partial class MainWindow
         foreach (var pair in aliases) s = s.Replace(pair.Key, pair.Value);
         return s;
     }
-    void CopyPending()
+    void CopyPending() => CopyNoteData(NoteCopyKind.Unsaved, data =>
     {
-        try
-        {
-            string s = string.Join("\r\n\r\n", captures.Select(c => c.Body).Append(ExpandImages(Quick.Text)).Append(Editor.Text));
-            var obj = new DataObject(); obj.SetText(s);
-            if (pendingImages.Values.FirstOrDefault() is { } img) obj.SetImage(img);
-            Clipboard.SetDataObject(obj, true);
-            Status.Text = "Скопировано";
-        }
-        catch (Exception e) { Alert(e); }
-    }
+        data.SetText(string.Join("\r\n\r\n", captures.Select(c => c.Body).Append(ExpandImages(Quick.Text)).Append(Editor.Text)));
+        if (pendingImages.Values.FirstOrDefault() is { } img) data.SetImage(img);
+    });
     readonly Dictionary<string, BitmapSource> thumbnails = new();
     readonly Dictionary<string, BitmapSource> pendingImages = new();
     readonly Queue<string> eviction = new();
@@ -81,31 +74,49 @@ public partial class MainWindow
                 bool fit = img.Stretch == Stretch.None; img.Stretch = fit ? Stretch.Uniform : Stretch.None;
                 scroll.HorizontalScrollBarVisibility = scroll.VerticalScrollBarVisibility = fit ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
             }));
-            bar.Children.Add(Btn("Копировать", () => { try { Clipboard.SetImage(bmp); } catch (Exception e) { Alert(e); } }));
+            var hint = new NoteCopyHint();
+            bar.Children.Add(Btn("Копировать", () => CopyNoteData(NoteCopyKind.Image, data => data.SetImage(bmp), hint)));
             bar.Children.Add(Btn("Сохранить PNG", async () =>
             {
                 var save = new SaveFileDialog { Filter = "PNG|*.png", FileName = "Снимок.png" };
                 if (save.ShowDialog(dialog) == true) try { await Task.Run(() => File.WriteAllBytes(save.FileName, Png(bmp))); } catch (Exception e) { Alert(e); }
             }));
-            DockPanel.SetDock(bar, Dock.Top); contents.Children.Add(bar); contents.Children.Add(scroll); dialog.Content = contents; dialog.ShowDialog();
+            DockPanel.SetDock(bar, Dock.Top); contents.Children.Add(bar);
+            DockPanel.SetDock(hint, Dock.Top); contents.Children.Add(hint);
+            contents.Children.Add(scroll); dialog.Content = contents; dialog.ShowDialog();
         }
         catch (Exception e) { Alert(e); }
     }
     const string LocalFormat = "Zametki.Markdown.1";
     public async void CopyItem(Entry e)
     {
-        try
+        var asset = Entry.Assets.Match(e.Body);
+        BitmapSource? image = null;
+        if (asset.Success)
         {
-            var data = new DataObject(); data.SetText(e.Plain());
-            if (Entry.Assets.Match(e.Body) is { Success: true } m)
+            try
             {
-                var bmp = await writes.Read(() => db.Asset(m.Groups[2].Value) is { } bytes ? Decode(bytes) : null);
-                if (bmp != null) data.SetImage(bmp);
-                data.SetData(LocalFormat, e.Body, false);
+                image = await writes.Read(() => db.Asset(asset.Groups[2].Value) is { } bytes ? Decode(bytes) : null);
             }
-            Clipboard.SetDataObject(data, true); Status.Text = "Скопировано";
+            catch (Exception error)
+            {
+                if (Status.Text == "Скопировано") Status.Text = "";
+                CopyHint.Message = error is OutOfMemoryException ? CopyAdvice(error, NoteCopyKind.Entry)
+                    : "Не удалось прочитать изображение в записи. Чтобы скопировать только текст, выделите его и нажмите Ctrl + C.";
+                return;
+            }
         }
-        catch (Exception ex) { Alert(ex); }
+        bool copied = CopyNoteData(NoteCopyKind.Entry, data =>
+        {
+            data.SetText(e.Plain());
+            if (image == null) return;
+            data.SetImage(image);
+            data.SetData(LocalFormat, e.Body, false);
+        });
+        if (copied && asset.Success && image == null)
+        {
+            CopyHint.Message = "Скопирован только текст. Изображение не найдено в библиотеке.";
+        }
     }
     void Paste(object sender, DataObjectPastingEventArgs e)
     {

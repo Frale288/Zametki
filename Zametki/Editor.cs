@@ -64,6 +64,7 @@ public partial class MainWindow
         editorDelay.Tick += (_, _) => FlushEditor();
         Blank();
         foreach (var box in new[] { Quick, Editor }) DataObject.AddPastingHandler(box, Paste);
+        foreach (var box in new[] { Quick, Editor, TitleBox, folder, tags }) EnableNoteCopy(box);
     }
     void SetProps(bool on) { propsOpen = on; PropsPanel.Visibility = on ? Visible : Collapsed; if (on) AnimateIn(PropsPanel); }
     void Blank() { FlushEditor(); edit = null; dirty = false; PageMark.Visibility = Collapsed; NoEditor.Visibility = Visible; EditPanel.Visibility = Collapsed; SetProps(false); }

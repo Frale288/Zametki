@@ -212,6 +212,7 @@ internal partial class ClipWindow:Window
     }
     internal void Purge()
     {
+        pendingCommand=null;pendingSelection=0;
         expires.Stop();searchToken?.Cancel();version++;restoring=true;all=false;items.Clear();restoring=false;
         draggingScroll=reloadAfterDrag=hasMore=false;
         Details.Children.Clear();thumbs.Clear();thumbOrder.Clear();fetching=false;loading=false;
@@ -248,12 +249,13 @@ internal partial class ClipWindow:Window
     }
 
     string? pendingCommand;
+    int pendingSelection;
     internal void Reload(bool preserve=false)
     {
         if(!IsVisible||layer!=""||P.Private||service.Locked)return;
         if(preserve&&draggingScroll){reloadAfterDrag=true;return;}
         if(loadedView!=View)preserve=false;
-        Highlights();pendingCommand=null;loading=true;fetching=false;hasMore=false;
+        Highlights();pendingCommand=null;pendingSelection=0;loading=true;fetching=false;hasMore=false;
         searchToken?.Cancel();searchToken=new();version++;
         if(!preserve){restoring=true;items.Clear();restoring=false;all=false;Details.Children.Clear();Empty.Visibility=Collapsed;}
         LoadPage(0,preserve);
@@ -289,12 +291,16 @@ internal partial class ClipWindow:Window
                 loadedView=v;
                 items=new(page);List.ItemsSource=items;
                 if(ids.Count>0)foreach(var c in items.Where(c=>ids.Contains(c.Id)))List.SelectedItems.Add(c);
-                if(items.Count>0&&List.SelectedItems.Count==0)List.SelectedIndex=0;
+                if(items.Count>0&&List.SelectedItems.Count==0)List.SelectedIndex=Math.Min(pendingSelection,items.Count-1);
             }else foreach(var c in page)items.Add(c);
             if(all)List.SelectAll();
             // WPF can pin a viewer at its former end when the next page arrives.
             // Reapply the first visible index instead of following the growing extent.
             scroll?.ScrollToVerticalOffset(position);
+            if(offset==0&&pendingSelection!=0){
+                pendingSelection=0;
+                if(Current!=null)List.ScrollIntoView(Current);
+            }
             restoring=false;hasMore=more;loading=false;fetching=false;
             Empty.Visibility=items.Count==0?Visible:Collapsed;
             bool filtered=q!=""||View.Extra||View.Kind!="Все";
@@ -316,6 +322,7 @@ internal partial class ClipWindow:Window
     void UpdateTop(double offset)=>ToTop.Visibility=layer==""&&offset>0?Visible:Collapsed;
     void ToStart()
     {
+        if(pendingCommand==null)pendingSelection=0;
         if(items.Count>0)List.SelectedIndex=0;
         Scroller(List)?.ScrollToTop();
         Search.Focus();
@@ -374,8 +381,16 @@ internal partial class ClipWindow:Window
         }
         if(chord is "Ctrl+A" or "Ctrl+Home"&&id==null&&List.IsKeyboardFocusWithin){e.Handled=true;return;}
         if(Keyboard.Modifiers==ModifierKeys.None && e.Key is Key.Up or Key.Down && Search.IsKeyboardFocusWithin){
-            e.Handled=true;if(items.Count==0)return;
-            int next=List.SelectedIndex+(e.Key==Key.Up?-1:1);
+            e.Handled=true;
+            int step=e.Key==Key.Up?-1:1;
+            // Preserve navigation ahead of a queued copy or paste, even before
+            // the first query finishes. Later keys must not change its target.
+            if(loading&&pendingCommand!=null)return;
+            if(items.Count==0){
+                if(loading)pendingSelection=Math.Max(0,pendingSelection+step);
+                return;
+            }
+            int next=List.SelectedIndex+step;
             // Before the first layout there is no visible range to snap to.
             if(Scroller(List) is {ViewportHeight:>=1} viewer){
                 int top=(int)viewer.VerticalOffset,bottom=top+(int)viewer.ViewportHeight-1;

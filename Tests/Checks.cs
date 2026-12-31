@@ -180,6 +180,7 @@ public partial class MainWindow
         var pending=writes.Enqueue(()=>db.Save(test));
         await Task.Delay(100);
         Expect(writes.Error!=null&&ErrorPanel.Visibility==Visible&&!pending.IsCompleted&&db.Index.Get(test.Id)==null,"failed write stays pending");
+        CheckUnsavedCopy(pending);
         db.SetReadOnly(false);writes.Retry();await pending;Expect(db.Index.Get(test.Id)==test,"retry succeeds once");
         pref.Motion=pref.Glass=pref.Depth=false;ApplyDesign();Expect(!motion&&!glass&&!depth,"effects disabled");
         NewNote();
@@ -205,6 +206,7 @@ public partial class MainWindow
         await writes.Drain();
         var count=db.Index.All().Length;NewNote();FlushEditor();ChangeMode(false);await writes.Drain();
         Expect(db.Index.All().Length==count,"discard accidental empty note");
+        await CheckNoteCopy(imageItem, id);
         Log("All scenarios completed");
     }
     async Task Bench()

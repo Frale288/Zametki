@@ -44,6 +44,7 @@
      <TextBlock Foreground="{DynamicResource ChromeInk}" x:Name="Status" VerticalAlignment="Center" Style="{StaticResource Meta}" TextTrimming="CharacterEllipsis"/>
     </DockPanel>
    </Border>
+   <local:NoteCopyHint xmlns:local="clr-namespace:Zametki" x:Name="CopyHint" DockPanel.Dock="Bottom"/>
    <Border x:Name="ErrorPanel" DockPanel.Dock="Bottom" Visibility="Collapsed" Background="{DynamicResource Paper}" Padding="12">
     <DockPanel><Button Content="Повторить" Click="Click" Tag="retry" DockPanel.Dock="Right"/><Button Content="Скопировать" Click="Click" Tag="copyError" DockPanel.Dock="Right"/>
     <TextBlock x:Name="ErrorText" TextWrapping="Wrap" Foreground="{DynamicResource Warn}"/></DockPanel>

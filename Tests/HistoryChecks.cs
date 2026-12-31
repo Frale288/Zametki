@@ -33,12 +33,44 @@ public partial class MainWindow
         s.P.Asked=s.P.Enabled=true;s.P.Motion=false;s.P.Glass=false;
         var sample=SamplePic();
         await s.Work(d=>d.Seed(10000,false,sample));
+        using var readGate=new ManualResetEventSlim(false);
+        var held=s.Work(_=>{if(!readGate.Wait(TimeSpan.FromSeconds(8)))throw new TimeoutException("initial history query");});
+        long earlyCopy=0;
+        var hideAfterCopy=s.P.HideAfterCopy;
+        s.P.HideAfterCopy=false;
+        s.TestOutput=(c,_)=>{earlyCopy=c!.Id;return 1;};
         s.Toggle(false);var w=s.Window!;
+        try{
+            Expect(w.items.Count==0&&!w.LoadedList,"first page is still loading");
+            w.TestKey(Key.Down);w.CommandForTest("Ctrl+Enter",Key.Enter);
+        }finally{readGate.Set();}
+        await held;
         async Task Ready(){
             await Frame();await WaitBoard(w);await Frame();
             await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
         }
         await Ready();
+        await WaitUntil(()=>earlyCopy!=0,"copy command during initial query");
+        Expect(w.List.SelectedIndex==1&&earlyCopy==w.items[1].Id,"Down and Copy before first page arrives send the second result");
+        readGate.Reset();earlyCopy=0;
+        var heldSearch=s.Work(_=>{if(!readGate.Wait(TimeSpan.FromSeconds(8)))throw new TimeoutException("history filter query");});
+        try{
+            w.Search.Text="маршрут";w.TestKey(Key.Down);w.CommandForTest("Ctrl+Enter",Key.Enter);
+            w.Search.Text="экспедиция";
+        }finally{readGate.Set();}
+        await heldSearch;await Ready();
+        Expect(earlyCopy==0&&w.List.SelectedIndex==0,"a new search discards queued navigation and copy");
+        readGate.Reset();
+        var heldReset=s.Work(_=>{if(!readGate.Wait(TimeSpan.FromSeconds(8)))throw new TimeoutException("reset history query");});
+        try{
+            w.Search.Clear();w.TestKey(Key.Up);w.TestKey(Key.Down);w.TestKey(Key.Down);w.TestKey(Key.Up);
+            w.CommandForTest("Ctrl+Enter",Key.Enter);w.TestKey(Key.Down);
+        }finally{readGate.Set();}
+        await heldReset;await Ready();await WaitUntil(()=>earlyCopy!=0,"copy during search reset");
+        Expect(w.List.SelectedIndex==1&&earlyCopy==w.items[1].Id,"queued arrows respect the top and stop changing the target after copy");
+        w.CommandForTest("Ctrl+Home",Key.Home);await Ready();
+        s.P.HideAfterCopy=hideAfterCopy;
+        s.TestOutput=null;
         var scroll=ClipWindow.Scroller(w.List)!;
         var rail=ClipWindow.Descendants<ScrollBar>(scroll).Single(x=>x.Orientation==Orientation.Vertical);
         var thumb=ClipWindow.Descendants<Thumb>(rail).Single();
@@ -81,6 +113,11 @@ public partial class MainWindow
         Expect(pasted==w.items[1].Id,"number points to result even after scrolling");
         Fire(w.ToTop);await Ready();
         Expect(scroll.VerticalOffset==0&&!w.ToTop.IsVisible&&w.List.SelectedIndex==0,"top button resets viewport and selection");
+        s.P.HideAfterCopy=false;pasted=0;
+        w.TestKey(Key.Down);w.CommandForTest("Ctrl+Enter",Key.Enter);
+        await WaitUntil(()=>pasted!=0,"copy after arrow in long list");
+        Expect(pasted==w.items[1].Id&&w.List.SelectedIndex==1&&w.IsVisible,"Down then Ctrl+Enter copies the second result after returning to the top");
+        s.P.HideAfterCopy=hideAfterCopy;
         scroll.ScrollToVerticalOffset(530);await Ready();
         w.CommandForTest("Ctrl+Home",Key.Home);await Ready();
         Expect(scroll.VerticalOffset==0&&w.List.SelectedIndex==0,"keyboard jump to top");

@@ -6,7 +6,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Заметки")]
-[assembly: AssemblyVersion("1.1.3.0")]
+[assembly: AssemblyVersion("1.1.4.0")]
 [assembly: AssemblyProduct("Заметки")]
 
 internal static class Setup
@@ -87,7 +87,7 @@ internal static class Setup
             shortcut.TargetPath=App;shortcut.WorkingDirectory=Root;shortcut.IconLocation=App+",0";shortcut.Save();
             using(var key=Registry.CurrentUser.CreateSubKey(Reg)){
                 key.SetValue("DisplayName","Заметки");
-                key.SetValue("DisplayVersion","1.1.3");
+                key.SetValue("DisplayVersion","1.1.4");
                 key.SetValue("DisplayIcon",App);
                 key.SetValue("InstallLocation",Root);
                 key.SetValue("UninstallString","\""+Remove+"\"");

@@ -18,7 +18,7 @@ internal partial class ClipWindow
         if(layer=="gate"){Leave(false);return;}
         Invocation++;RememberSize();Notes.EndCapture();
         suspendedFocus=FocusManager.GetFocusedElement(this);
-        pendingCommand=null;searchToken?.Cancel();fetching=loading=false;
+        pendingCommand=null;pendingSelection=0;searchToken?.Cancel();fetching=loading=false;
         suspended=true;
         Hide();Notice.Visibility=Collapsed;service.Locked=P.Hello;
         P.LastSection=P.Remember?section:"История";P.LastQuery=P.Remember?Search.Text:"";
