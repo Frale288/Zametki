@@ -1,19 +1,19 @@
 namespace Zametki;
 
-internal static class ClipNative
+internal static partial class ClipNative
 {
     const string User="user32.dll";
     [DllImport(User)]internal static extern bool AddClipboardFormatListener(IntPtr window);
     [DllImport(User)]internal static extern bool RemoveClipboardFormatListener(IntPtr window);
     [DllImport(User)]internal static extern uint GetClipboardSequenceNumber();
     [DllImport(User)]static extern IntPtr GetClipboardOwner();
-    [DllImport(User)]static extern bool OpenClipboard(IntPtr handle);
-    [DllImport(User)]static extern bool CloseClipboard();
-    [DllImport(User)]static extern bool EmptyClipboard();
+    [DllImport(User,SetLastError=true)]static extern bool OpenClipboard(IntPtr handle);
+    [DllImport(User,SetLastError=true)]static extern bool CloseClipboard();
+    [DllImport(User,SetLastError=true)]static extern bool EmptyClipboard();
     [DllImport(User)]static extern IntPtr GetClipboardData(uint id);
-    [DllImport(User)]static extern IntPtr SetClipboardData(uint id,IntPtr data);
+    [DllImport(User,SetLastError=true)]static extern IntPtr SetClipboardData(uint id,IntPtr data);
     [DllImport(User)]static extern bool IsClipboardFormatAvailable(uint id);
-    [DllImport(User,CharSet=CharSet.Unicode)]static extern uint RegisterClipboardFormat(string name);
+    [DllImport(User,CharSet=CharSet.Unicode,SetLastError=true)]static extern uint RegisterClipboardFormat(string name);
     [DllImport("kernel32.dll")]static extern IntPtr GlobalLock(IntPtr h);
     [DllImport("kernel32.dll")]static extern IntPtr GlobalUnlock(IntPtr h);
     [DllImport("kernel32.dll")]static extern IntPtr GlobalAlloc(uint flags,nuint size);
@@ -45,7 +45,7 @@ internal static class ClipNative
         }
         public async Task<bool> Paste(uint sequence)
         {
-            if(!Return())return false;
+            if(sequence==0||GetClipboardSequenceNumber()!=sequence||!Return())return false;
             bool Ready()=>Valid()&&Native.GetForegroundWindow()==Window&&Focus!=0&&Save(Window)==this&&GetClipboardSequenceNumber()==sequence;
             for(int i=0;i<20;i++){
                 if(!Valid()||GetClipboardSequenceNumber()!=sequence)return false;
@@ -157,16 +157,6 @@ internal static class ClipNative
         }
         return System.Net.WebUtility.HtmlDecode(Regex.Replace(s,"<[^>]+>","")).Trim();
     }
-    static void Set(uint fmt,byte[] b)
-    {
-        var h=GlobalAlloc(0x42,(nuint)b.Length);
-        if(h==0)throw new OutOfMemoryException();
-        try{
-            var p=GlobalLock(h);if(p==0)throw new IOException();
-            try{Marshal.Copy(b,0,p,b.Length);}finally{GlobalUnlock(h);}
-            if(SetClipboardData(fmt,h)==0)throw new IOException();h=0;
-        }finally{if(h!=0)GlobalFree(h);}
-    }
     internal static void EmitFormats(Fragment c,bool plain,byte[]? dib,Action<uint,byte[]> put)
     {
         if(c.Plain!="")put(13,Encoding.Unicode.GetBytes(c.Plain+"\0"));
@@ -179,33 +169,5 @@ internal static class ClipNative
                 put(15,[..head,..Encoding.Unicode.GetBytes(string.Join('\0',c.Paths)+"\0\0")]);
             }
         }
-    }
-    internal static uint Write(IntPtr h,Fragment? c,bool plain)
-    {
-        var marker=Guid.NewGuid().ToByteArray();
-        uint markerFormat=RegisterClipboardFormat("Zametki.History.Paste.1");
-        var dib=!plain&&c?.Image!=null?ToDib(c.Image):null;
-        for(int i=0;i<6;i++){
-            if(!OpenClipboard(h)){Thread.Sleep(10*(i+1));continue;}
-            try{
-                if(!EmptyClipboard())throw new IOException();
-                if(c!=null){
-                    Set(markerFormat,marker);
-                    Set(RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing"),new byte[4]);
-                    EmitFormats(c,plain,dib,Set);
-                }
-            }finally{CloseClipboard();}
-            if(c==null)return 1;
-            // Bind the paste to this write, even if a different owner copied immediately after close.
-            for(int j=0;j<5;j++){
-                if(!OpenClipboard(0)){Thread.Sleep(8);continue;}
-                try{
-                    if(GetClipboardOwner()!=h||Raw(markerFormat) is not {} saved||!saved.AsSpan().StartsWith(marker))return 0;
-                    return GetClipboardSequenceNumber();
-                }finally{CloseClipboard();}
-            }
-            return 0;
-        }
-        throw new IOException();
     }
 }

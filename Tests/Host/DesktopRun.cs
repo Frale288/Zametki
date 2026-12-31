@@ -48,6 +48,7 @@ class DesktopRun
         }
         IntPtr desk=CreateDesktop(name,null,IntPtr.Zero,0,0x01ff,IntPtr.Zero);
         if(desk==IntPtr.Zero)throw new Win32Exception();
+        IntPtr probe=IntPtr.Zero;
         try{
             var si=new Startup{cb=Marshal.SizeOf(typeof(Startup)),desktop=station+@"\"+name};
             if(args[1]=="--clip-native"||args[1]=="--clip-peer"||args[1]=="--clip-tray"||args[1]=="--smoke"){
@@ -55,7 +56,7 @@ class DesktopRun
                 string peer=Path.Combine(Path.GetDirectoryName(typeof(DesktopRun).Assembly.Location),args[1]=="--clip-tray"||args[1]=="--smoke"?"OutsideProbe.exe":"ProbeEditor.exe");
                 Info editor;
                 if(!CreateProcess(peer,"\""+peer+"\"",IntPtr.Zero,IntPtr.Zero,false,0,IntPtr.Zero,Path.GetDirectoryName(peer),ref si,out editor))return 32;
-                CloseHandle(editor.thread);CloseHandle(editor.process);
+                CloseHandle(editor.thread);probe=editor.process;
             }
             Info pi;
             bool smoke=args[1]=="--smoke";
@@ -77,9 +78,19 @@ class DesktopRun
                 }
                 return code;
             }finally{
-                if(args[1]=="--smoke"||args[1]=="--clip-tray")File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("ZAMETKI_TEST_HOME"),"done"),"ok");
                 CloseHandle(pi.thread); CloseHandle(pi.process);
             }
-        }finally{ CloseDesktop(desk); }
+        }finally{
+            // Release the probe's shortcut and executable before another run can start.
+            try{
+                if(probe!=IntPtr.Zero){
+                    File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("ZAMETKI_TEST_HOME"),"done"),"ok");
+                    if(WaitForSingleObject(probe,5000)!=0)throw new TimeoutException("Editor probe did not exit");
+                }
+            }finally{
+                if(probe!=IntPtr.Zero)CloseHandle(probe);
+                CloseDesktop(desk);
+            }
+        }
     }
 }

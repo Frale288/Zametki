@@ -58,6 +58,7 @@ public partial class MainWindow
         var s=clips!;var p=s.P;var img=SamplePic();
         if(arg.StartsWith("--clip-tray")){await TrayChecks(arg);return;}
         if(arg.StartsWith("--clip-history")){await HistoryChecks(arg);return;}
+        if(arg=="--clip-write"){await ClipWriteChecks();return;}
         if(arg=="--clip-peer"){await PeerCheck();return;}
         if(arg=="--clip-native"){await NativeBoardChecks();return;}
         if(arg=="--clip-collision"||arg=="--clip-tests"||arg=="--clip-upgrade"||arg=="--clip-resume"){await MoreBoardTests(arg);return;}

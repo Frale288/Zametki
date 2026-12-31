@@ -10,7 +10,7 @@
     <AssemblyName>Zametki</AssemblyName>
     <Product>Заметки</Product>
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
-    <Version>1.1.2</Version>
+    <Version>1.1.3</Version>
     <SatelliteResourceLanguages>ru</SatelliteResourceLanguages>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>

@@ -147,6 +147,12 @@ public partial class MainWindow
         ClipsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));var win=s.Window!;await WaitBoard(win);
         Expect(win.IsVisible&&win.Search.IsKeyboardFocused&&win.items.Count==2,"notes button focuses separate manager");
         win.TestKey(Key.Down);Expect(win.List.SelectedIndex==1&&win.Search.IsKeyboardFocused,"arrow selects without focus theft");
+        long copied=0;bool hideAfter=s.P.HideAfterCopy;
+        s.P.HideAfterCopy=false;
+        s.TestOutput=(entry,_)=>{copied=entry!.Id;return 99;};
+        win.TestAction("cbCopy");await WaitUntil(()=>copied!=0,"copy after first arrow");
+        Expect(copied==win.items[1].Id&&win.IsVisible,"immediate Down and Copy send the second fragment");
+        s.P.HideAfterCopy=hideAfter;s.TestOutput=null;
         win.TestKey(Key.Escape);await Frame();
         Log($"return {Quick.SelectionStart}+{Quick.SelectionLength} scroll {scroll} -> {Quick.VerticalOffset} focused {Quick.IsKeyboardFocused}");
         Expect(Quick.SelectionStart==233&&Quick.SelectionLength==4&&Math.Abs(scroll-Quick.VerticalOffset)<5&&Quick.IsKeyboardFocused,"Esc preserves notes caret and scroll");

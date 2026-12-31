@@ -24,6 +24,7 @@ if($OldTestProfile){
 New-Item "$root\collision" -ItemType Directory | Out-Null
 Set-Content -LiteralPath "$root\collision\settings.json" -Value '{"Keys":{"global":"Ctrl+Alt+V"}}' -Encoding ASCII
 Invoke-BoardCase 'collision' '--clip-collision'
+Invoke-BoardCase 'write' '--clip-write'
 Invoke-BoardCase 'history' '--clip-history'
 Invoke-BoardCase 'history' '--clip-history-resume'
 Invoke-BoardCase 'scenarios' '--clip-tests'

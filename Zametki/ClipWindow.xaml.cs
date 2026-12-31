@@ -44,7 +44,7 @@ internal partial class ClipWindow:Window
     {
         service=s;InitializeComponent();
         handle=new WindowInteropHelper(this).EnsureHandle();
-        IsVisibleChanged+=(_,_)=>Notes.UpdateOutsideInput();
+        IsVisibleChanged+=(_,_)=>{if(!IsVisible)service.CancelWrite();Notes.UpdateOutsideInput();};
         Closing+=(_,e)=>{if(!exiting){e.Cancel=true;Leave(true);}};
         PreviewKeyDown+=KeyDownHandler;
         SizeChanged+=(_,_)=>Layout();
@@ -165,6 +165,7 @@ internal partial class ClipWindow:Window
     internal long Invocation {get;private set;}
     internal void Reveal(bool button)
     {
+        service.CancelWrite();
         Invocation++;
         var w=button?new WindowInteropHelper(Notes).Handle:Native.GetForegroundWindow();
         if(w==0)w=Native.GetActiveWindow();
@@ -375,7 +376,8 @@ internal partial class ClipWindow:Window
         if(Keyboard.Modifiers==ModifierKeys.None && e.Key is Key.Up or Key.Down && Search.IsKeyboardFocusWithin){
             e.Handled=true;if(items.Count==0)return;
             int next=List.SelectedIndex+(e.Key==Key.Up?-1:1);
-            if(Scroller(List) is {} viewer){
+            // Before the first layout there is no visible range to snap to.
+            if(Scroller(List) is {ViewportHeight:>=1} viewer){
                 int top=(int)viewer.VerticalOffset,bottom=top+(int)viewer.ViewportHeight-1;
                 if(List.SelectedIndex<top||List.SelectedIndex>bottom)next=e.Key==Key.Up?bottom:top;
             }

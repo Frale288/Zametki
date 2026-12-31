@@ -1,5 +1,19 @@
 $runner=Join-Path $PSScriptRoot '..\.build\DesktopRun11.exe'
 function Invoke-DesktopTest([string]$FileName,[string]$Mode) {
+    # Separate desktops still compete for global shortcuts and the same probe executables.
+    $gate=[Threading.Mutex]::new($false,'Local\Zametki.DesktopChecks')
+    $acquired=$false
+    try {
+        try { $acquired=$gate.WaitOne([TimeSpan]::FromMinutes(35)) }
+        catch [Threading.AbandonedMutexException] { $acquired=$true }
+        if(!$acquired){throw 'Timed out waiting for another desktop test to finish'}
+        Invoke-DesktopTestCore $FileName $Mode
+    } finally {
+        if($acquired){$gate.ReleaseMutex()}
+        $gate.Dispose()
+    }
+}
+function Invoke-DesktopTestCore([string]$FileName,[string]$Mode) {
     $source=Join-Path $PSScriptRoot 'Host\DesktopRun.cs'
     if(!(Test-Path -LiteralPath $runner) -or (Get-Item $source).LastWriteTimeUtc -gt (Get-Item $runner).LastWriteTimeUtc) {
         New-Item -ItemType Directory -Force -Path (Split-Path $runner -Parent) | Out-Null

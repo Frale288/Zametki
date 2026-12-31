@@ -26,7 +26,10 @@ internal sealed class ClipService:IDisposable
     internal bool Locked;
     internal string Error="";
     internal Func<Fragment?,bool,uint>? TestOutput=null;
+    internal ClipNative.IOutput? TestClipboard=null;
     internal Func<ClipNative.Target,uint,Task<bool>>? TestPaste=null;
+    CancellationTokenSource? pendingWrite;
+    internal void CancelWrite()=>pendingWrite?.Cancel();
     internal ClipService(MainWindow main,IntPtr h,string home)
     {
         Main=main;host=h;Root=Path.Combine(home,"Clipboard");file=Path.Combine(Root,"preferences.bin");Store=new(Root);
@@ -74,6 +77,7 @@ internal sealed class ClipService:IDisposable
     }
     internal void Save()
     {
+        if(P.Private||Locked)CancelWrite();
         if(broken)return;
         try{ClipSecret.Save(file,JsonSerializer.SerializeToUtf8Bytes(P,ClipPrefs.Json));}
         catch{Error="Не удалось сохранить параметры буфера. Проверьте свободное место и доступ к папке.";P.Enabled=false;Main.Notify(Error);}
@@ -134,15 +138,28 @@ internal sealed class ClipService:IDisposable
         if(command!=ClipTransfer.Clear&&(c==null||c.Plain==""&&c.Image==null&&c.Paths==null&&c.Html==null&&c.Rtf==null)){
             Window?.Message("Нет содержимого. Выберите запись или выделите текст.");return false;
         }
-        if(P.Private||Locked||disposed)return false;
+        if(P.Private||Locked||disposed||pendingWrite!=null)return false;
         if(c is {Due:>0}&&c.Due<=Fragment.Now){Window?.Message("Срок хранения уже истёк.");return false;}
         if(plain&&c?.Plain==""){Window?.Message("Нет текста. Для снимка сначала выполните распознавание.");return false;}
         var incarnation=Window?.Invocation;
+        bool paste=command is ClipTransfer.Paste or ClipTransfer.PasteText;
+        using var write=new CancellationTokenSource();
+        pendingWrite=write;
         uint seq;
         try{
-            seq=test?TestOutput?.Invoke(c,plain)??0:await Task.Run(()=>ClipNative.Write(host,c,plain));
-            if(seq==0)throw new IOException();
-        }catch{Window?.Message("Windows не приняла данные или буфер занят. Повторите копирование.");return false;}
+            if(test&&TestOutput!=null)seq=TestOutput(c,plain);
+            else{
+                var output=test?TestClipboard??throw new InvalidOperationException("Missing test clipboard"):ClipNative.Windows;
+                seq=await ClipNative.WriteAsync(output,host,c,plain,paste,write.Token);
+                if(paste&&seq!=output.Sequence)throw new ClipNative.WriteFailure(ClipNative.ChangedMessage);
+            }
+            if(write.IsCancellationRequested)return false;
+            if(seq==0)throw new ClipNative.WriteFailure("Не удалось записать данные в буфер. Повторите копирование.");
+        }catch(Exception)when(write.IsCancellationRequested){return false;}
+        catch(ClipNative.WriteFailure e){Window?.Message(e.Message);return false;}
+        catch(OutOfMemoryException){Window?.Message("Недостаточно памяти. Выберите меньше фрагментов.");return false;}
+        catch{Window?.Message("Не удалось подготовить фрагмент. Проверьте его содержимое и повторите попытку.");return false;}
+        finally{pendingWrite=null;}
         if(c==null)return true;
         if(command is ClipTransfer.Copy or ClipTransfer.CopyText){
             if(Window is {IsVisible:true} board && incarnation==board.Invocation && !Locked && !P.Private){
@@ -155,13 +172,16 @@ internal sealed class ClipService:IDisposable
             Main.Notify("Фрагмент скопирован. Окно изменилось, вставьте его вручную.");
             return false;
         }
+        if(c.Due>0&&c.Due<=Fragment.Now){Window?.Message("Срок хранения уже истёк. Автовставка отменена.");return false;}
         if(P.Hide)Window?.Leave(false);
         if(!test&&target.Pid==Environment.ProcessId&&target.Return())Window?.RestoreInput();
         var ok=test?TestPaste!=null&&await TestPaste(target,seq):await target.Paste(seq);
         if(!ok){
-            const string note="Не удалось вернуть поле ввода. Фрагмент скопирован. Вставьте его вручную с Ctrl + V.";
+            var note=!test&&ClipNative.GetClipboardSequenceNumber()!=seq?ClipNative.ChangedMessage:
+                "Не удалось вернуть поле ввода. Фрагмент скопирован. Вставьте его вручную с Ctrl + V.";
             Main.Notify(note);Window?.Message(note);return false;
         }
+        if(Window is {IsVisible:true} current&&incarnation==current.Invocation)current.Message("");
         if(c.Id>0)await Work(d=>d.Use(c.Id));
         return true;
     }
@@ -200,7 +220,7 @@ internal sealed class ClipService:IDisposable
     }
     public void Dispose()
     {
-        disposed=true;timer.Stop();SystemEvents.PowerModeChanged-=Power;Listen();Window?.Shutdown();
+        disposed=true;CancelWrite();timer.Stop();SystemEvents.PowerModeChanged-=Power;Listen();Window?.Shutdown();
         lock(gate){try{tail.GetAwaiter().GetResult();}catch{}Store.Dispose();}
     }
 }

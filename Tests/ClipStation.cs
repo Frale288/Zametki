@@ -60,7 +60,7 @@ public partial class MainWindow
             Expect(await s.Run(d=>d.Scalar("SELECT count(*) FROM item"))==1,"WM_CLIPBOARDUPDATE from editor");
             var item=await s.Run(d=>d.Get(1));
             Expect(item?.Source=="ProbeEditor"&&item.Text=="Проверка внешнего редактора","external text and process");
-            s.TestOutput=(c,plain)=>ClipNative.Write(hwnd,c,plain);
+            s.TestClipboard=ClipNative.Windows;
             s.TestPaste=(target,seq)=>Task.FromResult(target.Window==peer[0]&&target.Valid()&&ClipNative.GetClipboardSequenceNumber()==seq&&SendMessageTimeout(peer[1],0x302,0,0,2,1000,out _)!=0);
             s.Toggle(false);var ui=s.Window!;ui.SetPeer(peer[0]);ui.Search.Text="редактора";await WaitBoard(ui);
             Expect(ui.items.Count==1&&!IsVisible,"standalone external search");
@@ -72,10 +72,11 @@ public partial class MainWindow
             await Task.Delay(300);Expect(await s.Run(d=>d.Scalar("SELECT count(*) FROM item"))==1,"native privacy marker");
             s.P.Enabled=false;s.Save();
             var rich=new Fragment{Text="Простой",Html=Encoding.UTF8.GetBytes("<b>abc</b>"),Rtf=Encoding.ASCII.GetBytes(@"{\rtf1 abc}")};
-            ClipNative.Write(hwnd,rich,false);Expect(Clipboard.ContainsText()&&Clipboard.ContainsData(DataFormats.Html)&&Clipboard.ContainsData(DataFormats.Rtf),"native rich formats");
-            ClipNative.Write(hwnd,rich,true);Expect(Clipboard.GetText()==rich.Text&&!Clipboard.ContainsData(DataFormats.Html)&&!Clipboard.ContainsData(DataFormats.Rtf),"native plain text");
-            ClipNative.Write(hwnd,new(){Image=SamplePic()},false);Expect(Clipboard.ContainsImage(),"native image");
-            ClipNative.Write(hwnd,new(){Paths=new[]{@"C:\Test\Путь.txt"}},false);Expect(Clipboard.GetFileDropList().Count==1,"native files");
+            Task<uint> Copy(Fragment value,bool plain=false)=>ClipNative.WriteAsync(ClipNative.Windows,hwnd,value,plain);
+            await Copy(rich);Expect(Clipboard.ContainsText()&&Clipboard.ContainsData(DataFormats.Html)&&Clipboard.ContainsData(DataFormats.Rtf),"native rich formats");
+            await Copy(rich,true);Expect(Clipboard.GetText()==rich.Text&&!Clipboard.ContainsData(DataFormats.Html)&&!Clipboard.ContainsData(DataFormats.Rtf),"native plain text");
+            await Copy(new(){Image=SamplePic()});Expect(Clipboard.ContainsImage(),"native image");
+            await Copy(new(){Paths=new[]{@"C:\Test\Путь.txt"}});Expect(Clipboard.GetFileDropList().Count==1,"native files");
         }finally{File.WriteAllText(PathOf("done"),"ok");}
     }
 }
